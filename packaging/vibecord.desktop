@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=VibeCord
+Exec=VibeCord
+Icon=vibecord
+Categories=Network;Chat;
+Terminal=false

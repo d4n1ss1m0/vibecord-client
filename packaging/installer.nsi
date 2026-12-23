@@ -1,0 +1,34 @@
+Unicode true
+Name "VibeCord"
+OutFile "${OUTPUT}"
+InstallDir "$LOCALAPPDATA\Programs\VibeCord"
+RequestExecutionLevel user
+Icon "${ICON}"
+UninstallIcon "${ICON}"
+SetCompressor /SOLID lzma
+Page instfiles
+UninstPage uninstConfirm
+UninstPage instfiles
+
+Section "VibeCord"
+  SetShellVarContext current
+  SetOutPath "$INSTDIR"
+  File /r "${PAYLOAD}/*"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  CreateShortcut "$SMPROGRAMS\VibeCord.lnk" "$INSTDIR\VibeCord.exe" "" "$INSTDIR\vibecord.ico"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "DisplayName" "VibeCord"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "DisplayIcon" "$INSTDIR\vibecord.ico"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  IfSilent +2
+  Exec '"$INSTDIR\VibeCord.exe"'
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext current
+  Delete "$SMPROGRAMS\VibeCord.lnk"
+  !include "${CLEANUP}"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord"
+SectionEnd
