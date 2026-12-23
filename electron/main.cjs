@@ -1,7 +1,8 @@
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, safeStorage, session } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
-const { openWindowAudio } = require('./window-audio.cjs')
+const { startWindowsAudio } = require('./windows-audio.cjs')
+const { openWindowAudio, openApplicationAudio } = require('./window-audio.cjs')
 const { pathToFileURL } = require('node:url')
 
 const entry = path.resolve(__dirname, '../dist/index.html')
@@ -18,6 +19,9 @@ app.whenReady().then(async () => {
   if (api.protocol !== 'https:' || api.href !== api.origin + '/') throw Error('MEDIA_ORIGIN must be an HTTPS origin')
   const sessionFile = path.join(app.getPath('userData'), 'session.enc')
   let sessionToken = ''
+  let presenceState = { room: '', sharing: false, watching: [] }
+  let presenceTimer
+  let presenceInFlight
   const sessionStorageAvailable = async () => {
     if (!await safeStorage.isAsyncEncryptionAvailable()) return false
     return safeStorage.getSelectedStorageBackend() !== 'basic_text'
@@ -32,6 +36,9 @@ app.whenReady().then(async () => {
     return true
   }
   const clearSession = async () => {
+    clearInterval(presenceTimer)
+    presenceTimer = undefined
+    presenceState = { room: '', sharing: false, watching: [] }
     sessionToken = ''
     await fs.promises.rm(sessionFile, { force: true })
     await fs.promises.rm(sessionFile + '.tmp', { force: true })
@@ -45,6 +52,29 @@ app.whenReady().then(async () => {
     try { data = res.status === 204 ? {} : await res.json() } catch { data = {} }
     if (!res.ok) throw Error('HTTP ' + res.status + (typeof data.code === 'string' ? ' ' + data.code : ''))
     return data
+  }
+  const heartbeat = async () => {
+    if (!sessionToken) throw Error('unauthorized')
+    if (presenceInFlight) return presenceInFlight
+    const flush = async () => {
+      while (sessionToken) {
+        const token = sessionToken
+        const body = presenceState
+        try {
+          await request('/api/v1/presence/heartbeat', body, token)
+        } catch (error) {
+          if (body === presenceState && token === sessionToken) throw error
+        }
+        if (body === presenceState && token === sessionToken) break
+      }
+    }
+    presenceInFlight = flush().finally(() => { presenceInFlight = undefined })
+    return presenceInFlight
+  }
+  const startPresenceHeartbeat = () => {
+    clearInterval(presenceTimer)
+    void heartbeat().catch(() => {})
+    presenceTimer = setInterval(() => { void heartbeat().catch(() => {}) }, 15000)
   }
   const currentUser = async token => {
     const res = await fetch(new URL('/api/v1/auth/me', api), { headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(10000) })
@@ -69,10 +99,10 @@ app.whenReady().then(async () => {
     (['media','display-capture'].includes(perm) || (perm === 'fullscreen' && details.isMainFrame)))
   ses.setPermissionRequestHandler((contents, perm, cb, details) => cb(contents === wc && wc.getURL() === page &&
     details.isMainFrame && (perm === 'fullscreen' || perm === 'display-capture' || (perm === 'media' && details.mediaTypes?.every(type => type === 'audio')))))
-  let requestedKind, selectedWindow, windowAudio, controller
+  let requestedKind, selectedWindow, windowAudio, controller, windowsAudio, applicationAudio
   function clearCapture() {
     controller?.abort()
-    requestedKind = selectedWindow = windowAudio = controller = undefined
+    requestedKind = selectedWindow = windowAudio = controller = windowsAudio = applicationAudio = undefined
   }
   wc.on('destroyed', clearCapture)
   wc.on('render-process-gone', clearCapture)
@@ -91,7 +121,7 @@ app.whenReady().then(async () => {
     })
     const { response } = await dialog.showMessageBox(win, {
       title: 'Звук трансляции', message: 'Выберите поток, который воспроизводит нужное окно',
-      detail: 'Если приложение объединяет несколько окон или вкладок в этом потоке, зрители услышат их все.',
+      detail: 'Для Linux будут включены все звуковые потоки того же приложения. Выберите любой его звучащий поток.',
       buttons: ['Без звука', ...labels], defaultId: 0, cancelId: 0, noLink: true
     })
     return nodes[response - 1]
@@ -105,6 +135,19 @@ app.whenReady().then(async () => {
       windowAudio = route
       return route?.name ?? null
     } catch { return null }
+  })
+  ipcMain.handle('capture:application-audio', async event => {
+    if (!trusted(event.senderFrame) || !selectedWindow || !controller || process.platform !== 'linux') throw Error('invalid_capture')
+    const capture = controller
+    if (!applicationAudio) applicationAudio = await openApplicationAudio(selectedWindow, capture.signal)
+    if (capture.signal.aborted) return []
+    if (!applicationAudio) throw Error('application_audio_not_selected')
+    return applicationAudio.sources()
+  })
+  ipcMain.handle('capture:windows-audio', event => {
+    if (!trusted(event.senderFrame) || !selectedWindow || !controller) throw Error('invalid_capture')
+    if (!windowsAudio) windowsAudio = startWindowsAudio(selectedWindow, controller.signal)
+    return windowsAudio.read()
   })
   ipcMain.handle('capture:verify', async event => {
     if (!trusted(event.senderFrame)) return false
@@ -141,6 +184,8 @@ app.whenReady().then(async () => {
     if (!trusted(event.senderFrame) || !input || typeof input !== 'object' || Object.keys(input).some(k => !['username','password'].includes(k)) || typeof input.username !== 'string' || typeof input.password !== 'string' || input.username.length > 32 || input.password.length > 128) throw Error('invalid_request')
     const data = await request('/api/v1/auth/login', input)
     sessionToken = data.session_token
+    presenceState = { room: '', sharing: false, watching: [] }
+    startPresenceHeartbeat()
     let persistent = false
     try { persistent = await persistSession(sessionToken) } catch { persistent = false }
     if (!persistent) {
@@ -161,6 +206,8 @@ app.whenReady().then(async () => {
     try {
       const user = await currentUser(token)
       sessionToken = token
+      presenceState = { room: '', sharing: false, watching: [] }
+      startPresenceHeartbeat()
       return user
     } catch (error) {
       if (error instanceof Error && error.message.includes('401')) { await clearSession(); return null }
@@ -177,8 +224,9 @@ app.whenReady().then(async () => {
     return request('/api/v1/auth/invitations', { role: 'member' }, sessionToken)
   })
   ipcMain.handle('presence:heartbeat', async (event, input) => {
-    if (!trusted(event.senderFrame) || !sessionToken || !input || typeof input !== 'object' || Object.keys(input).some(k => !['room','sharing'].includes(k)) || typeof input.room !== 'string' || typeof input.sharing !== 'boolean') throw Error('invalid_request')
-    return request('/api/v1/presence/heartbeat', input, sessionToken)
+    if (!trusted(event.senderFrame) || !sessionToken || !input || typeof input !== 'object' || Object.keys(input).some(k => !['room','sharing','watching'].includes(k)) || typeof input.room !== 'string' || typeof input.sharing !== 'boolean' || !Array.isArray(input.watching) || input.watching.length > 6 || input.watching.some(id => typeof id !== 'string' || id.length > 64)) throw Error('invalid_request')
+    presenceState = { room: input.room, sharing: input.sharing, watching: [...input.watching] }
+    return heartbeat()
   })
   ipcMain.handle('presence:list', async event => {
     if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')

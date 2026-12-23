@@ -1,5 +1,7 @@
 const { execFile, spawn } = require('node:child_process')
 const { promisify } = require('node:util')
+const fs = require('node:fs/promises')
+const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const exec = promisify(execFile)
 
@@ -74,3 +76,67 @@ async function openWindowAudio(sourceId, signal, chooseStream) {
 }
 
 module.exports = { playbackStreams, findPlayback, hasIsolatedLinks, openWindowAudio }
+
+// A browser may publish a separate playback node for each tab.
+function applicationKey(node) {
+  const p = node.info?.props || {}
+  const binary = p['application.process.binary']
+  const app = p['application.name']
+  return typeof binary === 'string' && binary && typeof app === 'string' && app
+    ? JSON.stringify([binary, app]) : null
+}
+async function openApplicationAudio(sourceId, signal) {
+  const nodes = await graph()
+  const streams = playbackStreams(nodes)
+  const xid = /^window:([1-9]\d*):[01]$/.exec(sourceId)?.[1]
+  const exactStreams = process.env.XDG_SESSION_TYPE === 'x11' && !process.env.WAYLAND_DISPLAY && xid
+    ? streams.filter(node => String(node.info.props['window.x11.xid']) === xid && node.info.props['window.x11.display'] === process.env.DISPLAY)
+    : []
+  const exactKeys = new Set(exactStreams.map(applicationKey).filter(Boolean))
+  const exact = exactKeys.size === 1 ? exactStreams.find(node => applicationKey(node)) : undefined
+  let selected = exact
+  if (!selected && process.env.XDG_SESSION_TYPE === 'x11' && !process.env.WAYLAND_DISPLAY && xid) {
+    try {
+      const { stdout } = await exec('xprop', ['-id', xid, '_NET_WM_PID'], { timeout: 2000, maxBuffer: 4096 })
+      const pid = /^_NET_WM_PID\(CARDINAL\) = ([1-9]\d*)\s*$/.exec(stdout)?.[1]
+      if (pid) {
+        const executable = path.basename(await fs.readlink('/proc/' + pid + '/exe'))
+        const matches = streams.filter(node => node.info.props['application.process.binary'] === executable)
+        const keys = new Set(matches.map(applicationKey).filter(Boolean))
+        if (keys.size === 1) selected = matches.find(node => applicationKey(node))
+      }
+    } catch { /* Window attribution is optional and must never guess another app. */ }
+  }
+  const key = selected && applicationKey(selected)
+  if (!key || signal.aborted) return
+  const routes = new Map()
+  return {
+    async sources() {
+      if (signal.aborted) return []
+      const nodes = playbackStreams(await graph()).filter(node => applicationKey(node) === key)
+      const live = new Set(nodes.map(node => String(node.info.props['object.serial'])))
+      for (const [serial, entry] of routes) {
+        if (!live.has(serial)) { entry.controller.abort(); routes.delete(serial) }
+      }
+      for (const node of nodes) {
+        const serial = String(node.info.props['object.serial'])
+        if (routes.has(serial)) continue
+        const controller = new AbortController()
+        const abort = () => controller.abort()
+        signal.addEventListener('abort', abort, { once: true })
+        controller.signal.addEventListener('abort', () => signal.removeEventListener('abort', abort), { once: true })
+        if (signal.aborted) controller.abort()
+        const route = await openWindowAudio('', controller.signal, streams => streams.find(n => String(n.info.props['object.serial']) === serial))
+        if (route) routes.set(serial, { route, controller })
+        else controller.abort()
+      }
+      const labels = []
+      for (const { route } of routes.values()) {
+        if (await route.verified()) labels.push(route.name)
+      }
+      return labels
+    }
+  }
+}
+module.exports.openApplicationAudio = openApplicationAudio
+module.exports.applicationKey = applicationKey

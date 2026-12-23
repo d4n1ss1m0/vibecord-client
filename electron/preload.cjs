@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('mediaSpike', {
   token: room => ipcRenderer.invoke('media:token', room),
   prepareCapture: kind => ipcRenderer.invoke('capture:prepare', kind),
   windowAudio: mode => ipcRenderer.invoke('capture:window-audio', mode),
+  applicationAudio: () => ipcRenderer.invoke('capture:application-audio'),
+  windowsAudio: () => ipcRenderer.invoke('capture:windows-audio'),
   verifyWindowAudio: () => ipcRenderer.invoke('capture:verify'),
   stopCapture: () => ipcRenderer.send('capture:stop'),
   linux: process.platform === 'linux',

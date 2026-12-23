@@ -37,6 +37,8 @@ def bundle_app(runtime, version, origin):
     (app / "deployment.json").write_text(json.dumps({"mediaOrigin": origin}))
     shutil.copytree(ROOT / "dist", app / "dist")
     shutil.copytree(ROOT / "electron", app / "electron")
+    if (runtime / "electron.exe").exists() and not (app / "electron/bin/vibecord-window-audio.exe").is_file():
+        raise ValueError("Build native/windows-audio with CMake and copy the executable to electron/bin first")
     shutil.copy2(PACK / "vibecord.png", app)
     notices = []
     packages = json.loads((ROOT / "package-lock.json").read_text())["packages"]

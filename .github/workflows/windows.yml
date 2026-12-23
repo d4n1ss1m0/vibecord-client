@@ -1,0 +1,50 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      origin:
+        description: HTTPS server origin
+        required: true
+        default: https://vibe.musiq.su
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run build
+      - run: cmake -S native/windows-audio -B native/windows-audio/build -A x64
+      - run: cmake --build native/windows-audio/build --config Release
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force electron/bin
+          Copy-Item native/windows-audio/build/Release/vibecord-window-audio.exe electron/bin/
+      - run: node --test tests/*.test.cjs
+      - if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          MEDIA_ORIGIN: ${{ inputs.origin }}
+        run: |
+          choco install nsis --yes --no-progress
+          $env:PATH += ";C:\Program Files (x86)\NSIS"
+          $version = (Get-Content package.json | ConvertFrom-Json).devDependencies.electron
+          $archive = "electron-v$version-win32-x64.zip"
+          Invoke-WebRequest "https://github.com/electron/electron/releases/download/v$version/$archive" -OutFile $archive
+          python packaging/build.py win32 --origin "$env:MEDIA_ORIGIN" --electron-zip $archive
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VibeCord-Windows-x64
+          path: release/*-Setup-x64.exe
+          if-no-files-found: error
