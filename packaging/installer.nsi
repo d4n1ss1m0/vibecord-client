@@ -13,7 +13,7 @@ UninstPage instfiles
 Section "VibeCord"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File /r "${PAYLOAD}/*"
+  File /r "${PAYLOAD}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\VibeCord.lnk" "$INSTDIR\VibeCord.exe" "" "$INSTDIR\vibecord.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "DisplayName" "VibeCord"
