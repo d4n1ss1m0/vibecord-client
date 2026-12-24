@@ -1,0 +1,67 @@
+import type { Message } from './chat'
+
+export function continued(previous: Message | undefined, current: Message) {
+  if (!previous || previous.author.id !== current.author.id || previous.channel !== current.channel) return false
+  const a = new Date(previous.created_at), b = new Date(current.created_at)
+  const gap = b.getTime() - a.getTime()
+  return gap >= 0 && gap <= 300000 && a.toDateString() === b.toDateString()
+}
+
+type Span = {
+  kind: 'text' | 'mention' | 'code' | 'pre' | 'link'
+  text: string
+  href?: string
+  preview?: boolean
+  style?: string
+}
+
+function webAddress(value: string) {
+  if (!/^(?:https?:\/\/|www\.)/i.test(value) || /[\s\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value)) return
+  try {
+    const url = new URL(/^www\./i.test(value) ? 'https://' + value : value)
+    if (!url.username && !url.password && url.hostname) return url
+  } catch { /* Leave malformed addresses as text. */ }
+}
+
+function trimEnd(value: string) {
+  let link = value.replace(/[.,!?;:…»”’]+$/u, '')
+  for (const [open, close] of [['(', ')'], ['[', ']'], ['{', '}']]) {
+    let extra = link.split(close).length - link.split(open).length
+    while (extra-- > 0 && link.endsWith(close)) link = link.slice(0, -1)
+  }
+  return link
+}
+
+// Emit a small set of text spans. Message content never becomes HTML or a tag name.
+export function formatChat(source: string): Span[] {
+  const result: Span[] = []
+  function parse(text: string, style = '', depth = 0) {
+    const pattern = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s<>]+?)\)|(?<![\p{L}\p{N}_@])(?:https?:\/\/|www\.)[^\s<>"'`]+|(?<![\p{L}\p{N}_@])@[a-z0-9._-]{3,}(?![a-z0-9._-])|(\*\*|~~|__|\*|_)(?=\S)([^\n]+?)(?<!\s)\5/giu
+    let pos = 0
+    const plain = (value: string) => { if (value) result.push({ kind:'text', text:value, style }) }
+    for (const match of text.matchAll(pattern)) {
+      const [raw, block, code, label, address, marker, inner] = match
+      plain(text.slice(pos, match.index))
+      pos = match.index! + raw.length
+      if (block !== undefined || code !== undefined) {
+        result.push({kind:block !== undefined ? 'pre' : 'code', text:block ?? code})
+      } else if (marker) {
+        const name = marker === '**' ? 'bold' : marker === '~~' ? 'strike' : marker === '__' ? 'underline' : 'italic'
+        if (depth >= 3 || (marker.startsWith('_') && /[\p{L}\p{N}]/u.test(text[match.index! - 1] ?? ''))) plain(raw)
+        else parse(inner, (style + ' ' + name).trim(), depth + 1)
+      } else if (raw.startsWith('@')) {
+        result.push({kind:'mention', text:raw, style})
+      } else {
+        const value = address ?? trimEnd(raw)
+        const url = webAddress(value)
+        if (!url) { plain(raw); continue }
+        result.push({kind:'link', href:url.href, text:label ? label+' ('+url.host+')' : value, style,
+          preview:url.protocol === 'https:' && !url.port && /\.(?:gif|png|jpe?g|webp)$/i.test(url.pathname)})
+        if (!address) plain(raw.slice(value.length))
+      }
+    }
+    plain(text.slice(pos))
+  }
+  parse(source)
+  return result
+}

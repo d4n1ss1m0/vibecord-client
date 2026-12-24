@@ -1,4 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron')
+function listenerFor(name,callback) {
+  const listener=(_event,...args)=>callback(...args)
+  ipcRenderer.on(name,listener)
+  return ()=>ipcRenderer.removeListener(name,listener)
+}
 contextBridge.exposeInMainWorld('mediaSpike', {
   bindMicShortcut: key => ipcRenderer.invoke('voice:shortcut', key),
   onMicShortcut: callback => {
@@ -7,8 +12,17 @@ contextBridge.exposeInMainWorld('mediaSpike', {
     return () => ipcRenderer.removeListener('voice:toggle-mic', listener)
   },
   chat: {
-    history: (direction, cursor) => ipcRenderer.invoke('chat:history', direction, cursor),
-    send: (id, text) => ipcRenderer.invoke('chat:send', id, text),
+    openLink: href=>ipcRenderer.invoke('chat:open-link',href),
+    channels: ()=>ipcRenderer.invoke('chat:channels'),
+    create: (kind,name)=>ipcRenderer.invoke('chat:create',kind,name),
+    read: (channel,id)=>ipcRenderer.invoke('chat:read',channel,id),
+    notify: (channel,mention)=>ipcRenderer.invoke('chat:notify',channel,mention),
+    onOpen: cb=>listenerFor('chat:open',cb),
+    onProgress: cb=>listenerFor('chat:progress',cb),
+    file: (id,save)=>ipcRenderer.invoke('chat:file',id,save),
+    upload: (channel,id,text,name,bytes)=>ipcRenderer.invoke('chat:upload',channel,id,text,name,bytes),
+    history: (direction,cursor,channel)=>ipcRenderer.invoke('chat:history',direction,cursor,channel),
+    send: (id,text,channel)=>ipcRenderer.invoke('chat:send',id,text,channel),
     subscribe: callback => {
       const listener = () => callback()
       ipcRenderer.on('chat:sync', listener)

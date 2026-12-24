@@ -3,8 +3,18 @@ interface Window {
     bindMicShortcut(key: string): Promise<boolean>
     onMicShortcut(callback: (key: string) => void): () => void
     chat: {
-      history(direction:'before'|'after', cursor:string): Promise<{messages:import('./chat').Message[], more:boolean}>
-      send(id:string,text:string): Promise<import('./chat').Message>
+      openLink(href:string):Promise<void>
+      channels():Promise<{channels:import('./chat').Channel[]}>
+      create(kind:'voice'|'text',name:string):Promise<import('./chat').Channel>
+      read(channel:string,id:string):Promise<void>
+      notify(channel:string,mention:boolean):Promise<void>
+      onOpen(cb:(id:string)=>void):()=>void
+      onProgress(cb:(id:string,value:number)=>void):()=>void
+      file(id:string,save:null):Promise<Uint8Array<ArrayBuffer>>
+      file(id:string,save:string):Promise<void>
+      upload(channel:string,id:string,text:string,name:string,bytes:Uint8Array):Promise<import('./chat').Message>
+      history(direction:'before'|'after', cursor:string,channel:string): Promise<{messages:import('./chat').Message[], more:boolean}>
+      send(id:string,text:string,channel:string): Promise<import('./chat').Message>
       subscribe(callback:()=>void): ()=>void
     }
     auth: {
@@ -15,8 +25,8 @@ interface Window {
       invite(): Promise<{invite_code:string}>
     }
     presence: {
-      heartbeat(input: {room:string, sharing:boolean, watching:string[]}): Promise<void>
-      list(): Promise<{users:Array<{id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[]}>}>
+      heartbeat(input: {room:string, sharing:boolean, watching:string[], microphone_muted:boolean, deafened:boolean}): Promise<void>
+      list(): Promise<{users:Array<{id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[],microphone_muted?:boolean,deafened?:boolean}>}>
     }
     token(room: string): Promise<{url: string, token: string}>
     portal: boolean

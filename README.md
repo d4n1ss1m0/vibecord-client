@@ -1,6 +1,6 @@
 # Desktop media trial
 
-This client consumes backend contract 0.6.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After sign-in the app opens the community overview and reports online members, their voice room and whether they are sharing. LiveKit is connected only after selecting a voice room. The backend must configure the room IDs `lounge` and `games` before room switching is available. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
+This client consumes backend contract 0.8.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
 
 ## Install the desktop build
 
@@ -20,7 +20,7 @@ MEDIA_ORIGIN=https://media.example.org npm start
 
 On Windows PowerShell, set `$env:MEDIA_ORIGIN = "https://media.example.org"` then run `npm start`. Substitute the deployment hostname. The renderer consumes the API contract identified by contract.lock. The main process accepts account credentials only from the bundled top-level page and sends them to the configured HTTPS origin. Session tokens never enter the renderer and are persisted only through Electron safeStorage when its OS-backed store is available. The SFU uses WSS on that same host.
 
-In a voice room, use the sliders button beside a participant in the channel list to change their voice level or mute them locally. Voice levels range from 0 to 200% using the LiveKit Web Audio gain graph. Levels are saved on this device per signed-in account. Stream volume is controlled in its viewer.
+Click a member in the voice channel list or the right roster to open their profile. The card shows live presence, voice room and audio state. Use it to mention them in chat, change their voice level or mute them locally. Click outside or press Escape to close. Voice levels range from 0 to 200% using the LiveKit Web Audio gain graph. Levels are saved on this device per signed-in account. Stream volume is controlled in its viewer.
 
 Start muted. Enable the microphone, select a screen or window and opt in separately to each friend's broadcast. Muting stops and unpublishes the microphone track. Screen audio has its own publication and stays attached to its viewer. Opening settings lists devices without starting microphone capture. Deafen also mutes the microphone. Undeafen restores the preference. The capture size, FPS and bitrate controls set targets. The measurements show encoder/receiver RTP readings and the selected ICE candidate when reported. Missing values appear as dashes. A published audio track can still be silent. Verify audible output at a second machine with the publisher microphone muted.
 
@@ -80,8 +80,20 @@ Open **Настройки** next to your profile. **Голос и звук** man
 
 In **Горячие клавиши**, click the binding to record Ctrl or Alt with a physical letter, number or F1–F12. Shift is optional. Esc cancels recording. The default Ctrl+Shift+M toggles the microphone during a call, unless deafened or busy. Bindings persist on this device. Background registration is opt-in and limited to the joined room. The focused window handles key presses even when system registration reports success. The two event paths are deduplicated. In the window, number-row and numpad digits are equivalent. The shortcuts panel shows the last input path and microphone state when testing a binding. On Wayland, compositor and portal support determine whether global registration works.
 
-### General chat
+### Shared channels
 
-Select **# общий** with or without joining voice. Switching views keeps voice and existing stream subscriptions active. Press Enter to send, Shift+Enter for a line break. Type @ and search by nickname or username. Use arrows and Tab or Enter to complete, or click a name in the roster or chat. Mentions use the account login. A highlighted row, unread badge and optional message sound identify incoming mentions. Old history does not play sounds. The read position is local to this account and device. The badge counts loaded unread messages, starting with the latest 50 on reopen.
+Select **# общий** with or without joining voice. Switching views keeps voice and existing stream subscriptions active. Press Enter to send, Shift+Enter for a line break. Type @ and search by nickname or username. Use arrows and Tab or Enter to complete, or click a name in the roster or chat. Mentions use the account login. A highlighted row, unread badge and optional message sound identify incoming mentions. Old history does not play sounds. Read position follows your account across devices. A focused channel at the bottom advances its cursor. Administrators can use + beside each section to create channels. The right roster includes offline accounts.
 
-The main process holds credentials, obtains short-lived WebSocket tickets, and fetches authenticated pages after change notifications. A periodic REST refresh catches missed events. Sending the same unchanged draft after a network error reuses its client UUID. Requires backend and reverse proxy support for the 0.6.0 chat contract.
+The main process holds credentials, obtains short-lived WebSocket tickets, and fetches authenticated pages after change notifications. A periodic REST refresh catches missed events. Sending the same unchanged draft after a network error reuses its client UUID. Deploy backend 0.8.0 and update the proxy before upgrading clients. Desktop notifications hide message contents and open the relevant channel when clicked. Toggle them in Настройки → Уведомления.
+
+Paste, drop or pick one file per message (100 MiB). PNG, JPEG, GIF and WebP files up to 16 MiB preview inline. The first direct HTTPS image link per message (GIF, PNG, JPEG or WebP) previews only after a click. The external host can see the viewer’s IP address. Downloads require selecting a new filename if the destination exists.
+
+### Chat formatting (desktop 0.8.1)
+
+Adjacent messages from the same account in one channel share a heading when the gap is at most five minutes and the local calendar date is unchanged. Hover a continuation to see its time. This also applies to existing history. Individual message IDs and unread counts are unchanged.
+
+Use **bold**, *italic*, ~~strikethrough~~, double underscores for underline, backticks for inline code and triple backticks for code blocks. Raw HTML stays plain text. HTTP, HTTPS and www links open in the system browser. Markdown links display the destination host alongside the label. Web pages are never fetched automatically. No additional backend migration is needed for formatting.
+
+### Voice mute indicators
+
+Members who are in a voice room show microphone-off and headphones-off icons in the room list and online roster. Their state is sent through the authenticated presence heartbeat and refreshed immediately after a local toggle.

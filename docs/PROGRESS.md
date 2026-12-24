@@ -1,3 +1,15 @@
+# Development checkpoint — 2026-12-24
+
+Desktop 0.8.2 uses REST and WSS contract 0.8.0 from backend commit 0424622. The local checkpoint branch in each repository is checkpoint/vibecord-0.8.2.
+
+- Admin-created text and voice channels, persistent unread counts, mentions, private attachments, background notifications and the offline roster are implemented.
+- Consecutive posts share a heading within five minutes. Chat supports basic Markdown, external links and opt-in image previews. Member cards contain local mute and voice gain up to 200%.
+- Linux build at release/VibeCord-0.8.2-x86_64.AppImage has SHA-256 d9097d2ae4111543838c4afbb02951305dc4a655926edc19cfee3ab917fed6de. Windows 0.8.2 remains unbuilt.
+- Client build, 25 tests, typecheck, browser profile checks with test data, Go race tests, vet, standalone PostgreSQL migration and counter checks, and Compose validation passed. Full HTTP integration with PostgreSQL still requires CI. Check real devices, live voice levels, uploads and notifications with two accounts after rollout.
+- The VPS was last reported running general chat. The new channel list failed to load in the latest screenshot. Verify the deployed backend and proxy before diagnosing the client. The new image is pending. Follow infrastructure/docs/channels-rollout.md in the infrastructure repository.
+
+---
+
 # Development checkpoint — 2026-12-23
 
 ## Current versions

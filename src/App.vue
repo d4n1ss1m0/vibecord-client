@@ -3,6 +3,8 @@ import { ref, reactive, watch, shallowRef, computed, onBeforeUnmount, onMounted 
 import { Room, RoomEvent, Track, RemoteAudioTrack, type RemoteTrack } from 'livekit-client'
 import { captureApplicationAudio } from './application-audio'
 import { captureWindowsAudio } from './windows-audio'
+import { useChannels } from './channels'
+import MemberCard from './MemberCard.vue'
 import CommunityChat from './CommunityChat.vue'
 import Playback from './Playback.vue'
 import StreamViewer from './StreamViewer.vue'
@@ -48,20 +50,20 @@ const showMembers = ref(window.innerWidth > 900)
 const localVideo = shallowRef<MediaStreamTrack>()
 const preview = ref(false)
 const sharingParticipant = ref('')
-const presenceUsers = ref<Array<{id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[]}>>([])
+const presenceUsers = ref<Array<{id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[],microphone_muted?:boolean,deafened?:boolean}>>([])
 const presenceListError = ref('')
 const presenceHeartbeatError = ref('')
 const onlineUsers = computed(() => {
   const users = presenceUsers.value.filter(person => person.online).map(person => ({ ...person }))
   if (joined.value && authUser.value) {
     const self = users.find(person => person.id === authUser.value?.id || person.username === authUser.value?.username)
-    if (self) Object.assign(self, { room: activeRoom.value, sharing: sharing.value })
-    else users.push({ ...authUser.value, online: true, room: activeRoom.value, sharing: sharing.value, watching: [] })
+    if (self) Object.assign(self, { room: activeRoom.value, sharing: sharing.value, microphone_muted: joined.value && !mic.value, deafened: joined.value && deaf.value })
+    else users.push({ ...authUser.value, online: true, room: activeRoom.value, sharing: sharing.value, watching: [], microphone_muted: joined.value && !mic.value, deafened: joined.value && deaf.value })
   }
   if (joined.value) for (const participant of people.value) {
     const member = users.find(person => person.id === participant.id || person.username === participant.id)
     if (member) Object.assign(member, { room: activeRoom.value, sharing: participant.screen })
-    else users.push({ id: participant.id, username: participant.id, nickname: participant.name, role: 'member', online: true, room: activeRoom.value, sharing: participant.screen, watching: [] })
+    else users.push({ id: participant.id, username: participant.id, nickname: participant.name, role: 'member', online: true, room: activeRoom.value, sharing: participant.screen, watching: [], microphone_muted: false, deafened: false })
   }
   return users
 })
@@ -70,15 +72,10 @@ const inviteOpen = ref(false)
 
 const chatOpen = ref(false)
 const chatPanel = ref<InstanceType<typeof CommunityChat>>()
-const unread = ref(0), pings = ref(0)
-watch(() => authUser.value?.id, () => {
-  chatOpen.value = false
-  unread.value = pings.value = 0
-})
-function updateUnread(count:number, mentions:number) {
-  unread.value = count
-  pings.value = mentions
-}
+const { textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
+  createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels } =
+  useChannels(authUser,chatOpen,()=>{if(!deaf.value)cue('message_notification')})
+const offlineUsers=computed(()=>presenceUsers.value.filter(p=>!p.online && !onlineUsers.value.some(u=>u.id===p.id)))
 const settingsDialog = ref<HTMLDialogElement>()
 const settingsPage = ref<'audio' | 'shortcuts' | 'sounds'>('audio')
 const { key: micKey, background, registered, recording, hint, finish, detected } = useMicShortcut(joined, () => {
@@ -160,11 +157,32 @@ async function updateMicrophoneProcessing() {
     settingsError.value = 'Не удалось применить обработку микрофона.'
   }
 }
-const selectedVoice = ref('')
+const profile = shallowRef<{id:string, anchor:HTMLElement}>()
+const profileMember = computed(() => {
+  const id = profile.value?.id
+  return onlineUsers.value.find(p => p.id === id) ?? offlineUsers.value.find(p => p.id === id)
+})
+const profileVoiceId = computed(() => {
+  const member = profileMember.value
+  return member ? peerIdentity(member.id, member.username) || member.id : ''
+})
+function openProfile(event:MouseEvent, id:string) {
+  const anchor = event.currentTarget as HTMLElement
+  profile.value = profile.value?.anchor === anchor ? undefined : {id,anchor}
+}
+function mentionProfile() {
+  const person = profileMember.value
+  profile.value = undefined
+  if (person) {
+    chatOpen.value = true
+    void chatPanel.value?.mention(person)
+  }
+}
+watch(profileMember, person => { if (!person) profile.value = undefined })
 type VoicePreference = { muted: boolean, volume: number }
 const voicePrefs = ref<Record<string, VoicePreference>>({})
 watch(() => authUser.value?.id, id => {
-  selectedVoice.value = ''
+  profile.value = undefined
   voicePrefs.value = {}
   if (!id) return
   try {
@@ -210,6 +228,9 @@ function memberSpeaking(person: {id:string, username:string, room:string}) {
   if (person.id === authUser.value?.id || person.username === authUser.value?.username) return speakingSelf.value
   return speakers.value.has(peerIdentity(person.id, person.username))
 }
+function remoteVoiceState(identity: string) {
+  return presenceUsers.value.find(person => person.id === identity || person.username === identity)
+}
 const soundsEnabled = ref(localStorage.getItem('vibecord.voiceSounds') !== 'false')
 watch(soundsEnabled, enabled => {
   localStorage.setItem('vibecord.voiceSounds', String(enabled))
@@ -228,10 +249,6 @@ function updateOutputVolume() {
     }
   }
 }
-const availableScreens = [
-  { id: 'lounge', name: 'Общий голос', icon: '◉', kind: 'voice' },
-  { id: 'games', name: 'Игры', icon: '◉', kind: 'voice' },
-]
 const current = (id: string) => people.value.find(person => person.id === id)
 let room: Room | undefined
 let restoreMic = false
@@ -239,7 +256,7 @@ let stopWindowAudio: (() => void) | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let presenceTimer: ReturnType<typeof setInterval> | undefined
 const watching = reactive(new Set<string>())
-watch(() => [activeRoom.value, sharing.value, ...watching], () => {
+watch(() => [activeRoom.value, sharing.value, mic.value, deaf.value, ...watching], () => {
   if (authUser.value) void updatePresence()
 })
 function sync() {
@@ -314,7 +331,7 @@ async function enterRoom(roomId: string) {
 }
 async function updatePresence() {
   try {
-    await window.mediaSpike.presence.heartbeat({room: activeRoom.value, sharing: sharing.value, watching: [...watching]})
+    await window.mediaSpike.presence.heartbeat({room: activeRoom.value, sharing: sharing.value, watching: [...watching], microphone_muted: joined.value && !mic.value, deafened: joined.value && deaf.value})
     presenceHeartbeatError.value = ''
   } catch (e) { presenceHeartbeatError.value = e instanceof Error ? e.message : 'ошибка heartbeat' }
 }
@@ -658,27 +675,26 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
   <aside class="channel-panel">
     <header class="community-header"><span class="brand-v">V</span>Круг друзей</header>
     <div class="channel-scroll">
-      <p class="section-label">Текстовые каналы</p>
-      <button class="channel-row chat-channel" :class="{selected:chatOpen,unread}" @click="chatOpen = true">
-        <span class="hash">#</span> общий
-        <span v-if="pings || unread" class="chat-badge" :class="{ping:pings}" :title="'Непрочитанных: '+unread">{{ pings ? '@ ' + pings : unread }}</span>
+      <div class="section-label">Текстовые каналы<button v-if="authUser.role==='admin'" class="add-channel" title="Создать текстовый канал" @click="newChannel('text')">+</button></div>
+      <small v-if="channelError" class="channel-error">{{ channelError }}</small>
+      <button v-for="c in textChannels" :key="c.id" class="channel-row chat-channel" :class="{selected:chatOpen && activeChat.id===c.id,unread:c.unread}" @click="openChannel(c.id)">
+        <span class="hash">#</span><span class="channel-name">{{ c.name }}</span>
+        <span v-if="c.unread" class="chat-badge" :class="{ping:c.mentions}" :title="'Непрочитанных: '+c.unread+' · Упоминаний: '+c.mentions">{{ c.mentions?'@ ':'' }}{{ c.unread }}</span>
       </button>
-      <p class="section-label">Голосовые каналы</p>
+      <div class="section-label voice-label">Голосовые каналы<button v-if="authUser.role==='admin'" class="add-channel" title="Создать голосовой канал" @click="newChannel('voice')">+</button></div>
       <div v-for="channel in availableScreens" :key="channel.id" class="channel-entry">
         <button class="channel-row" :class="{ selected: !chatOpen && activeRoom === channel.id }" :disabled="busy" @click="run(() => enterRoom(channel.id))">
-          <span class="channel-icon"><VoiceIcon name="speaker"/></span><span>{{ channel.name }}</span><span v-if="roomUsers(channel.id).length" class="channel-count">{{ roomUsers(channel.id).length }}</span>
+          <span class="channel-icon"><VoiceIcon name="speaker"/></span><span class="channel-name">{{ channel.name }}</span><span v-if="roomUsers(channel.id).length" class="channel-count">{{ roomUsers(channel.id).length }}</span>
         </button>
         <div v-if="roomUsers(channel.id).length" class="channel-members" :aria-label="`Участники комнаты ${channel.name}`">
-          <div v-for="person in roomUsers(channel.id)" :key="person.id"><div class="channel-member" :class="{ speaking: memberSpeaking(person) }" :title="person.sharing ? 'Сейчас показывает экран' : person.nickname">
+          <button v-for="person in roomUsers(channel.id)" :key="person.id" class="channel-member" aria-haspopup="dialog" :aria-label="'Профиль ' + person.nickname" @click="openProfile($event,person.id)" :class="{ speaking: memberSpeaking(person) }" :title="person.sharing ? 'Сейчас показывает экран' : person.nickname">
             <span class="channel-member-avatar" :class="person.id === authUser?.id ? 'self-member-avatar' : ''">{{ person.nickname.slice(0, 1).toUpperCase() }}<i></i></span>
-            <span class="channel-member-name">{{ person.nickname }}</span><span v-if="person.sharing" class="channel-member-live">LIVE</span>
-            <button v-if="person.voiceId" class="peer-button" :title="'Громкость · ' + person.nickname" :aria-expanded="selectedVoice === person.id" @click="selectedVoice = selectedVoice === person.id ? '' : person.id"><VoiceIcon :name="preference(person.voiceId).muted ? 'muted' : 'sliders'"/></button>
-          </div>
-          <div v-if="selectedVoice === person.id && person.voiceId" class="peer-controls">
-            <label><input type="checkbox" :checked="preference(person.voiceId).muted" @change="changeVoice(person.voiceId, { muted: ($event.target as HTMLInputElement).checked })"> Заглушить для меня</label>
-            <label>Голос · {{ Math.round(preference(person.voiceId).volume * 100) }}%<input type="range" min="0" max="2" step=".01" :value="preference(person.voiceId).volume" @input="changeVoice(person.voiceId, { volume: ($event.target as HTMLInputElement).valueAsNumber })"></label>
-          </div>
-          </div>
+            <span class="channel-member-name">{{ person.nickname }}</span>
+            <span v-if="person.microphone_muted" class="audio-state-icon" :title="person.nickname + ' · микрофон выключен'"><VoiceIcon name="micOff"/></span>
+            <span v-if="person.deafened" class="audio-state-icon" :title="person.nickname + ' · наушники выключены'"><VoiceIcon name="headphonesOff"/></span>
+            <span v-if="person.sharing" class="channel-member-live">LIVE</span>
+            <span v-if="preference(person.voiceId || person.id).muted" class="audio-state-icon" title="Заглушен для меня"><VoiceIcon name="muted"/></span>
+          </button>
         </div>
       </div>
       <p v-if="localVideo || publishers.length" class="section-label stream-label">
@@ -700,7 +716,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
   </aside>
   <section class="stage">
     <header class="stage-header">
-      <div v-if="chatOpen" class="breadcrumb"><span class="hash">#</span><strong>общий</strong>
+      <div v-if="chatOpen" class="breadcrumb"><span class="hash">#</span><strong class="channel-name">{{ activeChat.name }}</strong>
         <button class="back-call" @click="chatOpen = false">{{ joined ? 'К звонку' : 'К обзору' }}</button>
       </div>
       <div v-else class="breadcrumb"><VoiceIcon :name="joined ? 'speaker' : 'members'"/>
@@ -712,7 +728,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     <template v-for="person in people" :key="person.id">
       <Playback v-for="track in person.tracks.filter(t => t.source === Track.Source.Microphone)" :key="track.sid" :track="track" :deaf="deaf"/>
     </template>
-    <CommunityChat ref="chatPanel" :key="authUser.id" :user="authUser" :members="presenceUsers" :visible="chatOpen" @unread="updateUnread" @ping="!deaf && cue('message_notification')"/>
+    <CommunityChat ref="chatPanel" :key="authUser.id+activeChat.id" :channel="activeChat" :drafts="drafts" :user="authUser" :members="presenceUsers" :visible="chatOpen" @changed="refreshChannels"/>
     <div v-show="!chatOpen" class="stage-content" :class="{ calling: joined }">
       <div v-if="error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
       <p v-if="audioNotice" class="audio-warning global-audio-warning" role="status">{{ audioNotice }}</p>
@@ -733,15 +749,45 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
           <div v-for="person in people" :key="person.id" class="voice-tile" :class="{ speaking: speakers.has(person.id) }">
             <button v-if="person.screen && !watching.has(person.id)" class="mini-stream" @click="view(person.id)"><span class="live-dot"/>Смотреть</button>
             <div class="avatar large remote-avatar">{{ person.name.slice(0, 1).toUpperCase() }}</div>
-            <strong><VoiceIcon v-if="preference(person.id).muted" name="muted"/>{{ person.name }}</strong>
+            <strong>
+              <VoiceIcon v-if="remoteVoiceState(person.id)?.microphone_muted" name="micOff" :title="'Микрофон выключен · ' + person.name"/>
+              <VoiceIcon v-if="remoteVoiceState(person.id)?.deafened" name="headphonesOff" :title="'Наушники выключены · ' + person.name"/>
+              <VoiceIcon v-if="preference(person.id).muted" name="muted" :title="'Заглушен только для вас · ' + person.name"/>
+              {{ person.name }}
+            </strong>
           </div>
         </div>
       </div>
     </div>
       <div v-if="joined" class="floating-controls"><VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/><button :class="{ casting: sharing }" :disabled="busy" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button><span></span><button class="leave-control" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button></div>
   </section>
-  <aside v-if="showMembers" class="member-panel"><header><strong>Сейчас в сети</strong><span class="member-total">{{ onlineUsers.length }}</span></header><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><div v-for="person in onlineUsers" :key="person.id" class="member-item" :class="{ speaking: memberSpeaking(person) }"><div class="avatar" :class="person.id === authUser?.id ? 'self-avatar' : 'remote-avatar'">{{ person.nickname.slice(0,1).toUpperCase() }}<i></i></div><div class="member-meta"><button class="member-mention" :title="'Упомянуть @' + person.username" @click="chatOpen = true; chatPanel?.mention(person)">{{ person.nickname }}</button><small>{{ person.sharing ? `Транслирует · ${availableScreens.find(c => c.id === person.room)?.name ?? 'в комнате'}` : person.room ? `В голосе · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : 'В приложении' }}</small></div><span v-if="person.sharing" class="member-live">LIVE</span></div></div>
+  <aside v-if="showMembers" class="member-panel"><header><strong>Участники</strong><span class="member-total">{{ onlineUsers.length + offlineUsers.length }}</span></header><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><h3 v-if="onlineUsers.length">В сети · {{ onlineUsers.length }}</h3><button v-for="person in onlineUsers" :key="person.id" class="member-item" :class="{ speaking: memberSpeaking(person) }" aria-haspopup="dialog" @click="openProfile($event,person.id)">
+      <span class="avatar" :class="person.id === authUser.id ? 'self-avatar' : 'remote-avatar'">{{ person.nickname.slice(0,1).toUpperCase() }}<i></i></span>
+      <span class="member-meta"><strong>{{ person.nickname }}</strong>
+        <small>{{ person.sharing ? `Транслирует · ${availableScreens.find(c => c.id === person.room)?.name ?? 'в комнате'}` : person.room ? `В голосе · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : 'В приложении' }}</small>
+      </span>
+      <span v-if="person.microphone_muted" class="audio-state-icon member-audio-icon" title="Микрофон выключен"><VoiceIcon name="micOff"/></span>
+      <span v-if="person.deafened" class="audio-state-icon member-audio-icon" title="Наушники выключены"><VoiceIcon name="headphonesOff"/></span>
+      <span v-if="person.sharing" class="member-live">LIVE</span>
+    </button>
+    <h3 v-if="offlineUsers.length">Не в сети · {{ offlineUsers.length }}</h3>
+    <button v-for="person in offlineUsers" :key="person.id" class="member-item offline" aria-haspopup="dialog" @click="openProfile($event,person.id)">
+      <span class="avatar">{{ person.nickname.slice(0,1).toUpperCase() }}<i class="offline-dot"></i></span>
+      <span class="member-meta"><strong>{{ person.nickname }}</strong><small>@{{ person.username }}</small></span>
+    </button></div>
   </aside>
+  <MemberCard v-if="profile && profileMember" :key="profileMember.id" :anchor="profile.anchor" :person="profileMember"
+    :room-name="availableScreens.find(c => c.id === profileMember?.room)?.name ?? profileMember.room"
+    :self="profileMember.id === authUser.id" :speaking="memberSpeaking(profileMember)" :audio="preference(profileVoiceId)"
+    @change="changeVoice(profileVoiceId, $event)" @close="profile=undefined" @mention="mentionProfile"/>
+  <dialog ref="createDialog" class="create-channel" @click.self="!creating && createDialog?.close()">
+    <form @submit.prevent="createChannel">
+      <h2>{{ kind==='text'?'Новый текстовый канал':'Новый голосовой канал' }}</h2>
+      <label class="field-label">Название<input v-model="channelName" class="text-input" maxlength="48" autofocus required :placeholder="kind==='text'?'например, мемы':'например, Музыка'"></label>
+      <p v-if="createError" class="error-message">{{ createError }}</p>
+      <footer><button type="button" :disabled="creating" @click="createDialog?.close()">Отмена</button><button class="primary-button" :disabled="creating||!channelName.trim()">Создать</button></footer>
+    </form>
+  </dialog>
   <div v-if="inviteOpen" class="modal-backdrop" @click.self="inviteOpen = false"><div class="invite-modal"><button class="modal-close" @click="inviteOpen = false">×</button><div class="brand-mark">V</div><h2>Приглашение</h2><p>Передай этот одноразовый код одному другу. Он понадобится только при создании аккаунта.</p><textarea class="text-input invite-code" readonly :value="inviteCode"></textarea><button class="primary-button" @click="inviteOpen = false">Готово</button></div></div>
   <dialog ref="settingsDialog" class="preferences" aria-label="Настройки" @cancel.prevent="closeSettings" @click.self="closeSettings">
     <div class="preferences-body">
@@ -800,6 +846,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <section v-else>
         <h2>Уведомления</h2>
         <h3>Звуки интерфейса</h3>
+        <label class="prefs-toggle"><span>Сообщения<small>Звук в других каналах и системные уведомления в фоне без текста сообщения</small></span><input v-model="notifications" type="checkbox" role="switch"></label>
         <label class="prefs-toggle"><span>Сигналы звонка<small>Микрофон, наушники, участники, трансляции и упоминания</small></span><input v-model="soundsEnabled" type="checkbox" role="switch"></label>
         <div class="cue-list">
           <button v-for="(label, name) in cueLabels" :key="name" class="prefs-test" :disabled="!outputVolume" @click="playCue(name, selectedOutput, outputVolume)">

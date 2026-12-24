@@ -221,14 +221,8 @@ button.member-live { cursor:pointer }
 
 .voice-icon { width:18px; height:18px; vertical-align:middle; flex:none }
 .avatar i.offline-dot,.rail-bottom span.neutral,.online-dot.neutral { background:#737985; box-shadow:none }
-.profile-icon,.floating-controls button,.peer-button { display:inline-grid; place-items:center }
+.profile-icon,.floating-controls button { display:inline-grid; place-items:center }
 .profile-icon:disabled { opacity:.5 }
-.peer-button { margin-left:auto; padding:3px; border-radius:4px; background:transparent; color:#a5adb9 }
-.peer-button:hover,.peer-button[aria-expanded=true] { color:#b6f5d6; background:#34433e }
-.peer-button .voice-icon { width:15px; height:15px }
-.peer-controls { display:grid; gap:9px; padding:10px; background:#242831; border-radius:7px; color:#e4e6ed; font-size:11px }
-.peer-controls input { accent-color:#91dfbc }
-.peer-controls input[type=range] { width:100%; display:block }
 
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 .streams-grid { align-content:start; gap:20px; padding-bottom:78px }
@@ -482,6 +476,57 @@ button.member-live { cursor:pointer }
 .chat .chat-bottom,.chat .chat-earlier { display:block; margin:0 auto; padding:6px 14px; border-radius:18px; background:#263c35 }
 .chat-alert,.chat-limit { padding:6px 16px; color:#f2b68b; font-size:12px }
 .chat-alert button { text-decoration:underline }
-.member-mention { padding:0; text-align:left; font-size:13px; font-weight:600; background:none; color:inherit; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
-.member-mention:hover,.speaking .member-mention { color:#91efc2 }
-.member-mention:hover { text-decoration:underline }
+
+.audio-state-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; color:#ff858c; opacity:.95 }
+.audio-state-icon .voice-icon { width:14px; height:14px }
+.member-audio-icon { margin-left:1px }
+.voice-tile>strong .voice-icon { width:14px; height:14px; margin-right:4px; color:#ff858c }
+
+.channel-scroll .section-label { display:flex; align-items:center; justify-content:space-between; min-height:24px }
+.channel-scroll .voice-label { margin-top:18px }
+.add-channel,.chat .attach-button { display:grid; place-items:center; padding:0; width:24px; height:24px; border-radius:7px; color:#bbc0ca; background:transparent; font:500 21px/1 system-ui }
+.add-channel:hover,.chat .attach-button:hover { background:#34463f; color:var(--accent) }
+.channel-error { display:block; font-size:11px; color:#ffb48c; padding:6px }
+.chat-channel { margin-bottom:2px }
+.channel-name { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.chat-badge,.back-call { flex:none; white-space:nowrap }
+.member-list { overflow-y:auto; min-height:0; padding-bottom:16px }
+.member-list h3 { font:600 12px system-ui; margin:12px 6px 6px; color:#a0a4af }
+.member-item.offline { color:#a5a9b5 }
+.member-item.offline .avatar { background:#363841; color:#b5b8c2 }
+.member-item.offline .offline-dot { background:#818595; box-shadow:none }
+.member-meta small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.create-channel { width:min(390px,90vw); border:1px solid #393b45; background:#1b1d23; border-radius:16px; padding:0; color:inherit; box-shadow:0 12px 42px #0006 }
+.create-channel::backdrop { background:#08090bc9 }
+.create-channel form { padding:24px; display:grid; gap:20px }
+.create-channel h2 { font-size:19px; margin:0 }
+.create-channel footer { display:flex; justify-content:flex-end; gap:12px }
+.create-channel footer button { padding:9px 16px }
+.create-channel footer button:first-child { background:none; color:inherit }
+.file-card,.upload-row { display:flex; flex-direction:column; gap:6px; width:min(100%,400px); background:#22252d; border:1px solid #343841; padding:8px; border-radius:10px; margin-top:6px }
+.file-card img,.external-gif { display:block; border-radius:6px; max-width:100%; max-height:320px; object-fit:contain; align-self:flex-start }
+.file-card button,.upload-row { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:12px; color:#a3ebcd; font-size:13px }
+.file-card span,.upload-row span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.file-card small { flex:none; color:#b2b8c4 }
+.upload-row { margin:8px 16px 0; width:auto }
+.upload-row progress { accent-color:var(--accent) }
+.chat .show-gif { color:var(--accent); padding:4px 0; font-size:12px }
+.chat .attach-button { background:#404550; border-radius:50%; flex:none }
+
+.chat article:has(+ article.continued) { padding-bottom:1px }
+.chat article.continued { padding-top:1px }
+.chat .continued .message-text { margin-top:0 }
+.chat .compact-time { margin:0; font:10px/21px system-ui; font-variant-numeric:tabular-nums; text-align:center; opacity:0 }
+.chat article:hover .compact-time,.chat article:focus-within .compact-time { opacity:1 }
+.message-text a { color:#7ccaff; text-decoration:none }
+.message-text a:hover,.message-text a:focus-visible,.message-text .underline { text-decoration:underline }
+.message-text .bold { font-weight:700 }
+.message-text .italic { font-style:italic }
+.message-text .strike { text-decoration:line-through }
+.message-text .code,.message-text .pre { font:13px/1.5 ui-monospace,monospace; padding:2px 5px; background:#101115; border-radius:4px; color:#e4e6ed }
+.message-text .pre { display:block; white-space:pre; overflow-x:auto; padding:10px 12px; margin:4px 0; border:1px solid #32343e; border-radius:7px }
+
+button.channel-member,button.member-item { width:100%; min-width:0; text-align:left; background:transparent }
+button.channel-member:hover,button.member-item:hover { background:#ffffff0b }
+.channel-members { grid-template-columns:minmax(0,1fr) }
+.member-item .member-meta strong { white-space:nowrap; font-weight:600 }
