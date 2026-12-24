@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watchEffect } from 'vue'
-import { RemoteTrack, Track } from 'livekit-client'
-const props = defineProps<{ track: RemoteTrack, deaf: boolean }>()
+import { RemoteAudioTrack, RemoteTrack, Track } from 'livekit-client'
+const props = defineProps<{ track: RemoteTrack, deaf: boolean, embedded?: boolean }>()
 const element = ref<HTMLMediaElement>()
 const volume = ref(1)
 const viewer = ref<HTMLElement>()
@@ -28,16 +28,20 @@ watchEffect(cleanup => {
   track.attach(el)
   cleanup(() => { track.detach(el) })
 })
+watchEffect(() => {
+  if (!props.embedded && props.track.source === Track.Source.ScreenShareAudio && props.track instanceof RemoteAudioTrack)
+    props.track.setVolume(volume.value)
+})
 </script>
 <template>
   <div v-if="track.kind === Track.Kind.Video" ref="viewer" class="stream-viewer">
     <video ref="element" autoplay playsinline muted></video>
-    <button @click="toggleFullscreen">{{ fullscreen ? 'Выйти из полного экрана' : 'Во весь экран' }}</button>
+    <button v-if="!embedded" @click="toggleFullscreen">{{ fullscreen ? 'Выйти из полного экрана' : 'Во весь экран' }}</button>
     <p v-if="fullscreenError" role="alert">{{ fullscreenError }}</p>
   </div>
   <template v-else>
-    <audio ref="element" autoplay :muted="deaf" :volume="volume"></audio>
-    <label v-if="track.source === Track.Source.ScreenShareAudio">Громкость трансляции
+    <audio ref="element" autoplay></audio>
+    <label v-if="!embedded && track.source === Track.Source.ScreenShareAudio">Громкость трансляции
       <input v-model.number="volume" type="range" min="0" max="1" step=".05">
     </label>
   </template>

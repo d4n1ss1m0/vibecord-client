@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.24)
+project(vibecord_window_audio LANGUAGES CXX)
+add_executable(vibecord-window-audio main.cpp)
+target_compile_features(vibecord-window-audio PRIVATE cxx_std_17)
+target_compile_definitions(vibecord-window-audio PRIVATE UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+target_link_libraries(vibecord-window-audio PRIVATE ole32 mmdevapi)
+set_property(TARGET vibecord-window-audio PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

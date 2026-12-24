@@ -2,3 +2,5 @@ node_modules/
 dist/
 .env
 release/
+electron/bin/
+native/windows-audio/build/

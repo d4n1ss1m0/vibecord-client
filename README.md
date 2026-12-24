@@ -1,6 +1,6 @@
 # Desktop media trial
 
-This client consumes backend contract 0.4.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After sign-in the app opens the community overview and reports online members, their voice room and whether they are sharing. LiveKit is connected only after selecting a voice room. The backend must configure the room IDs `lounge` and `games` before room switching is available. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
+This client consumes backend contract 0.6.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After sign-in the app opens the community overview and reports online members, their voice room and whether they are sharing. LiveKit is connected only after selecting a voice room. The backend must configure the room IDs `lounge` and `games` before room switching is available. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
 
 ## Install the desktop build
 
@@ -20,11 +20,13 @@ MEDIA_ORIGIN=https://media.example.org npm start
 
 On Windows PowerShell, set `$env:MEDIA_ORIGIN = "https://media.example.org"` then run `npm start`. Substitute the deployment hostname. The renderer consumes the API contract identified by contract.lock. The main process accepts account credentials only from the bundled top-level page and sends them to the configured HTTPS origin. Session tokens never enter the renderer and are persisted only through Electron safeStorage when its OS-backed store is available. The SFU uses WSS on that same host.
 
-Start muted. Enable the microphone, select a screen or window and opt in separately to each friend's broadcast. Deafen also mutes the microphone. Undeafen restores the preference. The capture size, FPS and bitrate controls set targets. The measurements show encoder/receiver RTP readings and the selected ICE candidate when reported. Missing values appear as dashes. A published audio track can still be silent. Verify audible output at a second machine with the publisher microphone muted.
+In a voice room, use the sliders button beside a participant in the channel list to change their voice level or mute them locally. Voice levels range from 0 to 200% using the LiveKit Web Audio gain graph. Levels are saved on this device per signed-in account. Stream volume is controlled in its viewer.
 
-Choose Window or Entire screen before opening the OS picker. Desktop loopback (Windows) and output monitors (Linux) are available for full-screen capture. Windows window sharing currently publishes video only. On Linux, grant media permission and refresh output monitors for full-screen audio. Keep the existing output monitor if it works with your desktop.
+Start muted. Enable the microphone, select a screen or window and opt in separately to each friend's broadcast. Muting stops and unpublishes the microphone track. Screen audio has its own publication and stays attached to its viewer. Opening settings lists devices without starting microphone capture. Deafen also mutes the microphone. Undeafen restores the preference. The capture size, FPS and bitrate controls set targets. The measurements show encoder/receiver RTP readings and the selected ICE candidate when reported. Missing values appear as dashes. A published audio track can still be silent. Verify audible output at a second machine with the publisher microphone muted.
 
-Linux window audio requires PipeWire, WirePlumber, `pw-dump` and `pw-loopback`. Automatic selection requires a unique playback node labelled by its application with the chosen X11 window ID and display. Wayland portal handles do not provide that mapping to the client. With an unavailable or ambiguous match the video continues silently. The optional manual mode lets the user explicitly choose one playback stream after selecting the window. Start playback first so the stream exists. Some browsers mix multiple tabs into one stream. Each trial route targets the chosen node serial, prohibits fallback and is checked before audio publication. Closing the share or leaving the room releases the temporary route.
+Use **Показать экран** to pick an application window or the entire desktop, request system audio and set capture quality. For an entire desktop, Windows uses Electron desktop loopback with `restrictOwnAudio`, which excludes VibeCord playback so viewers do not hear their own voices echoed back. Linux captures the PipeWire output monitor and currently includes VibeCord playback; use isolated window audio or disable system audio to avoid returning voice chat.
+
+Linux requires PipeWire, WirePlumber, `pw-dump` and `pw-loopback` for window audio. No window mode falls back to the microphone or output monitor.
 
 For acceptance, play distinguishable sounds in two windows and a second application with the microphone muted. Check that the selected stream alone is audible, including when its player closes, and verify a stop/restart. Repeat using two windows of the same application to check whether it provides separate streams. Test Wayland and X11 separately. Run `node --test tests/window-audio.test.cjs` to check stream selection and graph validation.
 
@@ -34,9 +36,13 @@ The relay-only checkbox in the community overview sets the ICE transport policy 
 
 Let each participant see the active microphone and select an available input device. Verify the selection by checking that the other participant hears speech from the chosen microphone. Implementation and the two-way voice retest are deferred while screen sharing is tested.
 
-## Window sharing usability requirement
+## Window sharing audio behavior
 
-Make sharing a window with its own audio one action in the usual case. Use the same selection for picture and audio when the association is unambiguous. When the OS cannot identify the matching stream, offer the available choices in the sharing flow, with recognizable application names and a silent option. The user should not need terminal commands or PipeWire node IDs. The whole-desktop mix requires explicit full-screen selection. Acceptance includes two simultaneous audio sources, with only the chosen source audible to the viewer.
+Choose **Окно** and then **Выбрать окно**. Quality options are collapsed by default. Audio is separate from the microphone and the local preview is silent.
+
+- X11 automatically follows all playback nodes with the selected XID and display. Missing metadata means silence, even if the application is audible. The route is checked periodically and can attach after playback starts. Optional **Звук всего приложения** groups by application name and binary, using xprop for attribution if necessary.
+- Wayland portal handles do not reliably identify an audio owner. With sound enabled, start playback and select the application once before picking the video source. The list groups playback streams by name and binary. Every matching window and tab may be audible, including newly started ones. The selected app is independent of the portal video choice. Disable audio to share video alone.
+- Windows 11 uses the packaged WASAPI helper. The default checks for additional visible non-tool windows owned by the selected PID and stops audio when detected. The optional application mode permits them. Process-tree audio may include tabs, subprocesses or background playback. It cannot guarantee per-window separation. Rebuild the helper with this version of the client.
 
 ## Build the standalone packages
 
@@ -49,3 +55,33 @@ python3 packaging/build.py linux --origin "$MEDIA_ORIGIN" --electron-zip "$LINUX
 ```
 
 Set MEDIA_ORIGIN to the public HTTPS origin before building. Only the origin is written to the package. PIPEWIRE_PREFIX points at the extracted usr directory from the Debian pipewire-bin package, with its bin and share/doc directories. For 0.1.1 the build used NSIS 3.11, Debian pipewire-bin 1.4.2-1~bpo12+1 (amd64), appimagetool SHA-256 `e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03` and type-2 runtime SHA-256 `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`. The trial packages are unsigned.
+
+The stream viewer groups video, stream audio, viewers and fullscreen controls in a single card. Double-click video to toggle fullscreen. Voice amplification and stream volume are independent. Boosting already loud voices can clip.
+
+
+
+### Local screen preview
+
+Starting a share opens a silent preview of the published video. Use the screen row under «Трансляции» to hide or reopen it, or double-click the video for fullscreen. Closing the preview leaves the broadcast running. The monitor button in the call controls stops the broadcast. The preview uses only the local video track, consumes no additional subscription and does not count as a viewer. Sharing the display containing VibeCord can show a recursive image.
+
+The call toolbar holds microphone, deafen, screen sharing and disconnect controls. The people icon in the header toggles the community roster. During playback the voice tiles remain below the streams. Hover over the video or focus a player control with Tab to show the overlay.
+
+### Voice feedback
+
+The profile and call toolbar share microphone and headphone controls. Green outlines follow local and received microphone levels sampled every 25 ms, with a 160 ms hold and a 120 ms fade. The analyser taps existing tracks without requesting microphone access or playing audio. LiveKit speaker state is used when analysis is unavailable. Screen-share audio is excluded from the analyser. Local microphone, headphone and connection cues use the selected output and can be disabled under **Настройки → Уведомления**. They are never published as a voice track. Desktop loopback can still pick up local playback. The WAV files in `public/sounds` come from the supplied voice-chat-sfx-v2 pack. The notification panel previews all nine cues, including the message cue used for direct mentions. Voice room joins, departures and screen-share start/stop events use separate sounds.
+
+### Watching multiple shares
+
+Select each publisher under **Трансляции** or click **Смотреть все** to subscribe to all current remote shares in the room. Future shares still require selection. Each viewer keeps its own volume, mute and fullscreen controls. Close one viewer to unsubscribe from that share alone. The silent local preview is independent. The grid adapts to the available space for up to six tiles, including the preview. Concurrent subscriptions increase network and decode load.
+
+### Settings and microphone shortcut
+
+Open **Настройки** next to your profile. **Голос и звук** manages the input, output, voice volume and microphone processing. Devices refresh when the list changes. **Уведомления** controls local cues and offers a playback check.
+
+In **Горячие клавиши**, click the binding to record Ctrl or Alt with a physical letter, number or F1–F12. Shift is optional. Esc cancels recording. The default Ctrl+Shift+M toggles the microphone during a call, unless deafened or busy. Bindings persist on this device. Background registration is opt-in and limited to the joined room. The focused window handles key presses even when system registration reports success. The two event paths are deduplicated. In the window, number-row and numpad digits are equivalent. The shortcuts panel shows the last input path and microphone state when testing a binding. On Wayland, compositor and portal support determine whether global registration works.
+
+### General chat
+
+Select **# общий** with or without joining voice. Switching views keeps voice and existing stream subscriptions active. Press Enter to send, Shift+Enter for a line break. Type @ and search by nickname or username. Use arrows and Tab or Enter to complete, or click a name in the roster or chat. Mentions use the account login. A highlighted row, unread badge and optional message sound identify incoming mentions. Old history does not play sounds. The read position is local to this account and device. The badge counts loaded unread messages, starting with the latest 50 on reopen.
+
+The main process holds credentials, obtains short-lived WebSocket tickets, and fetches authenticated pages after change notifications. A periodic REST refresh catches missed events. Sending the same unchanged draft after a network error reuses its client UUID. Requires backend and reverse proxy support for the 0.6.0 chat contract.

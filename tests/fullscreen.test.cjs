@@ -9,15 +9,17 @@ test('Electron grants interactive fullscreen to the local viewer only', async ()
   const dir = path.join(__dirname, '../electron')
   const page = pathToFileURL(path.resolve(dir, '../dist/index.html')).href
   let url = page, check, request
-  const contents = { getURL: () => url, setWindowOpenHandler() {}, on() {} }
+  const contents = { getURL: () => url, get url() { return url }, mainFrame: null, setWindowOpenHandler() {}, on() {} }
+  contents.mainFrame = contents
   const session = {
     webRequest: { onBeforeRequest() {} }, setDisplayMediaRequestHandler() {},
     setPermissionCheckHandler(fn) { check = fn }, setPermissionRequestHandler(fn) { request = fn }
   }
   const electron = {
-    app: { whenReady: () => Promise.resolve(), on() {} },
+    app: { whenReady: () => Promise.resolve(), getPath: () => '/tmp/vibecord-test', on() {}, quit() {} },
     ipcMain: { handle() {}, on() {} }, session: { defaultSession: session },
-    BrowserWindow: class { webContents = contents; loadFile() {} }
+    BrowserWindow: class { webContents = contents; isDestroyed() { return false } loadFile() {} },
+    dialog: { showErrorBox() {}, showMessageBox: async () => ({ response: 0 }) },
   }
   runInNewContext(readFileSync(path.join(dir, 'main.cjs'), 'utf8'), {
     __dirname: dir, URL, process: { env: { MEDIA_ORIGIN: 'https://test.example' } },
