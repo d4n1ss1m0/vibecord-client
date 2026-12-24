@@ -1,0 +1,6 @@
+device-added, device-removed, power-plug, power-unplug
+Copyright Ivica Bukvic, Borealis sound theme, distributed by sound-theme-freedesktop.
+Original source http://gnome-look.org/content/show.php/%22Borealis%22+sound+theme?content=12584
+License CC-BY-SA (as identified in sound-theme-freedesktop CREDITS)
+https://creativecommons.org/licenses/by-sa/3.0/
+Unmodified Ogg files.

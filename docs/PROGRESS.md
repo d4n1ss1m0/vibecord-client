@@ -21,11 +21,11 @@
 
 ## Audio capture limitations and unfinished work
 
-Linux application audio can mix all PipeWire playback nodes sharing the selected application's binary and application name. It discovers new nodes periodically. Earlier 0.5.11 used a separate stream/application picker. The current 0.5.13 code removes that picker and attempts attribution using X11 window metadata or host xprop _NET_WM_PID plus /proc executable. The user's desktop is Wayland, where this attribution is unavailable in the current implementation. Automatic application audio on the user's actual desktop remains unresolved. Current behavior can therefore leave window video without sound and display a notice. Do not claim this request is complete.
+X11 follows playback nodes tagged with the selected XID and display by default. Application-wide matching is opt-in. On Wayland, the user explicitly selects one playing application before selecting the portal video source. Its windows and tabs can share audio. Automatic per-window attribution remains unresolved on Wayland.
 
 Linux desktop monitor capture can include VibeCord playback and cause echo. Source isolation, microphone leakage reports and sustained playback still require acceptance on actual machines. Audio publications alone do not prove audible or correctly isolated sound.
 
-Windows process-loopback helper source, IPC/AudioWorklet integration and Windows installer Actions workflow are prepared. The helper is not compiled or verified on Windows in this session. It captures the selected window PID and its descendants. It does not automatically find the browser's main process or all independent browser processes. Multiple-window/browser behavior needs Windows acceptance. See native/windows-audio/README.md. Packaging rejects Windows builds without the compiled helper.
+Windows process-loopback helper source, IPC/AudioWorklet integration and Windows installer Actions workflow are prepared. The helper is not compiled or verified on Windows in this session. It captures the selected window PID and its descendants. Default mode rejects a second visible non-tool window of that PID. Shared-process tabs cannot be separated. It does not automatically find the browser's main process or all independent browser processes. Multiple-window/browser behavior needs Windows acceptance. See native/windows-audio/README.md. Packaging rejects Windows builds without the compiled helper.
 
 ## Validation and artifacts
 

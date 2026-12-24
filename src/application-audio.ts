@@ -1,4 +1,4 @@
-export async function captureApplicationAudio(active: () => boolean) {
+export async function captureApplicationAudio(active: () => boolean, report: (connected: boolean) => void) {
   const context = new AudioContext()
   const output = context.createMediaStreamDestination()
   const sources = new Map<string, { stream: MediaStream, node: MediaStreamAudioSourceNode }>()
@@ -22,8 +22,11 @@ export async function captureApplicationAudio(active: () => boolean) {
         source.node.disconnect(); source.stream.getTracks().forEach(t => t.stop()); sources.delete(label)
       }
     }
+    if (!sources.size) report(false)
+    if (!labels.length) return
     const devices = await navigator.mediaDevices.enumerateDevices()
     for (const label of labels) {
+      if (stopped || !active()) return
       if (sources.has(label)) continue
       const device = devices.find(d => d.kind === 'audioinput' && d.label === label && !['default', 'communications', ''].includes(d.deviceId))
       if (!device) continue
@@ -38,13 +41,14 @@ export async function captureApplicationAudio(active: () => boolean) {
         sources.set(label, { stream, node })
       } catch { stream?.getTracks().forEach(t => t.stop()) }
     }
+    if (!stopped && active()) report(sources.size > 0)
   }
   try {
     await context.resume()
     await refresh()
     if (stopped) throw Error('capture_ended')
     const poll = async () => {
-      try { await refresh() } catch { stop(); return }
+      try { await refresh() } catch { if (!stopped && active()) report(false); stop(); return }
       if (!stopped) timer = setTimeout(poll, 1000)
     }
     timer = setTimeout(poll, 250)

@@ -6,6 +6,7 @@
 #include <wrl/implements.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <cstdint>
 #include <fcntl.h>
 #include <io.h>
@@ -32,8 +33,19 @@ static int fail(const char* stage, HRESULT hr) {
     fprintf(stderr, "%s failed (0x%08lx)\n", stage, static_cast<unsigned long>(hr));
     return 1;
 }
+struct WindowCheck { HWND selected; DWORD pid; };
+static BOOL CALLBACK checkWindow(HWND other, LPARAM data) {
+    auto check = reinterpret_cast<const WindowCheck*>(data);
+    if (other == check->selected || !IsWindowVisible(other) ||
+        (GetWindowLongPtrW(other, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
+    DWORD owner = 0;
+    GetWindowThreadProcessId(other, &owner);
+    return owner != check->pid;
+}
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;
+    const bool singleWindow = std::wcscmp(argv[3], L"window") == 0;
+    if (!singleWindow && std::wcscmp(argv[3], L"application") != 0) return 2;
     wchar_t* end = nullptr;
     auto handle = _wcstoui64(argv[1], &end, 10);
     if (!handle || !end || *end) return 2;
@@ -43,6 +55,8 @@ int wmain(int argc, wchar_t** argv) {
     if (!IsWindow(window) || !pid) return 2;
     DWORD parentPid = wcstoul(argv[2], &end, 10);
     if (!parentPid || !end || *end) return 2;
+    WindowCheck check{window, pid};
+    if (pid == parentPid || (singleWindow && !EnumWindows(checkWindow, reinterpret_cast<LPARAM>(&check)))) return 2;
     HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
     if (!parent) return 2;
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -78,11 +92,13 @@ int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     hr = client->Start();
     if (FAILED(hr)) return fail("Capture start", hr);
+    _setmode(_fileno(stderr), _O_BINARY);
     fprintf(stderr, "READY\n"); fflush(stderr);
     while (WaitForSingleObject(parent, 0) == WAIT_TIMEOUT) {
         DWORD current = 0;
         GetWindowThreadProcessId(window, &current);
         if (!IsWindow(window) || current != pid) break;
+        if (singleWindow && !EnumWindows(checkWindow, reinterpret_cast<LPARAM>(&check))) break;
         UINT32 packet = 0;
         hr = capture->GetNextPacketSize(&packet);
         if (FAILED(hr)) return fail("Packet size", hr);

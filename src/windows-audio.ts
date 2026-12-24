@@ -1,5 +1,5 @@
 // Process-loopback PCM is 48 kHz, stereo, signed 16-bit little endian.
-export async function captureWindowsAudio(active: () => boolean) {
+export async function captureWindowsAudio(active: () => boolean, onFailure: () => void) {
   const context = new AudioContext({ sampleRate: 48000 })
   let timer: ReturnType<typeof setTimeout> | undefined
   let node: AudioWorkletNode | undefined
@@ -44,7 +44,7 @@ export async function captureWindowsAudio(active: () => boolean) {
     }
     const poll = async () => {
       try { await read() }
-      catch { stop(); return }
+      catch { if (!stopped && active()) onFailure(); stop(); return }
       if (!stopped) timer = setTimeout(poll, 20)
     }
     void poll()

@@ -3,8 +3,14 @@ import { ref, reactive, watch, shallowRef, computed, onBeforeUnmount, onMounted 
 import { Room, RoomEvent, Track, RemoteAudioTrack, type RemoteTrack } from 'livekit-client'
 import { captureApplicationAudio } from './application-audio'
 import { captureWindowsAudio } from './windows-audio'
+import CommunityChat from './CommunityChat.vue'
 import Playback from './Playback.vue'
 import StreamViewer from './StreamViewer.vue'
+import { streamLayout } from './stream-layout'
+import { monitorSpeakers } from './speaking'
+import { useMicShortcut, defaultKey } from './mic-shortcut'
+import VoiceButtons from './VoiceButtons.vue'
+import { cueLabels, playCue, silenceCue, type Cue } from './voice-feedback'
 import VoiceIcon from './VoiceIcon.vue'
 import { measure } from './metrics'
 
@@ -19,7 +25,15 @@ const height = ref(1080), fps = ref(60), bitrate = ref(12), relay = ref(false)
 const linux = window.mediaSpike.linux
 const windowLoopback = window.mediaSpike.loopback
 const shareKind = ref<'window' | 'screen'>('window')
-const windowAudioMode = ref<'window' | 'stream' | 'off'>('window')
+const portal = window.mediaSpike.portal
+const playbackApps = ref<Array<{key:string, name:string}>>([])
+const appKey = ref('')
+async function refreshApps() {
+  playbackApps.value = await window.mediaSpike.playbackApps().catch(() => [])
+  if (!playbackApps.value.some(app => app.key === appKey.value)) appKey.value = ''
+}
+const wholeApp = ref(false)
+const windowAudioReady = ref(false)
 const audioNotice = ref('')
 const shareDialog = ref(false)
 const monitors = ref<MediaDeviceInfo[]>([]), monitorId = ref('')
@@ -30,7 +44,9 @@ async function refreshMonitors() {
 }
 const metrics = ref<string[]>([])
 const people = shallowRef<{ id: string, name: string, screen: boolean, watching: boolean, tracks: RemoteTrack[] }[]>([])
-const activeScreen = ref('')
+const showMembers = ref(window.innerWidth > 900)
+const localVideo = shallowRef<MediaStreamTrack>()
+const preview = ref(false)
 const sharingParticipant = ref('')
 const presenceUsers = ref<Array<{id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[]}>>([])
 const presenceListError = ref('')
@@ -51,8 +67,39 @@ const onlineUsers = computed(() => {
 })
 const roomUsers = (roomId: string) => onlineUsers.value.filter(person => person.room === roomId).map(person => ({ ...person, voiceId: peerIdentity(person.id, person.username) }))
 const inviteOpen = ref(false)
-const showStats = ref(false)
-const settingsOpen = ref(false)
+
+const chatOpen = ref(false)
+const chatPanel = ref<InstanceType<typeof CommunityChat>>()
+const unread = ref(0), pings = ref(0)
+watch(() => authUser.value?.id, () => {
+  chatOpen.value = false
+  unread.value = pings.value = 0
+})
+function updateUnread(count:number, mentions:number) {
+  unread.value = count
+  pings.value = mentions
+}
+const settingsDialog = ref<HTMLDialogElement>()
+const settingsPage = ref<'audio' | 'shortcuts' | 'sounds'>('audio')
+const { key: micKey, background, registered, recording, hint, finish, detected } = useMicShortcut(joined, () => {
+  if (!deaf.value && !busy.value) void run(toggleMicrophone)
+})
+function changePage(page: typeof settingsPage.value) {
+  finish()
+  settingsPage.value = page
+}
+function closeSettings() {
+  finish()
+  settingsDialog.value?.close()
+  navigator.mediaDevices.removeEventListener('devicechange', refreshDevices)
+}
+function openSettings() {
+  changePage('audio')
+  settingsDialog.value?.showModal()
+  navigator.mediaDevices.addEventListener('devicechange', refreshDevices)
+  void refreshDevices()
+}
+onBeforeUnmount(closeSettings)
 const settingsError = ref('')
 const audioInputs = ref<MediaDeviceInfo[]>([])
 const audioOutputs = ref<MediaDeviceInfo[]>([])
@@ -69,13 +116,12 @@ function microphoneOptions() {
     autoGainControl: true,
   }
 }
-async function openSettings() {
-  settingsOpen.value = true
+async function refreshDevices() {
   settingsError.value = ''
   try {
     const devices = await navigator.mediaDevices.enumerateDevices()
-    audioInputs.value = devices.filter(device => device.kind === 'audioinput')
-    audioOutputs.value = devices.filter(device => device.kind === 'audiooutput')
+    audioInputs.value = devices.filter(device => device.kind === 'audioinput' && device.deviceId !== 'default' && !device.label.startsWith('VibeCord-'))
+    audioOutputs.value = devices.filter(device => device.kind === 'audiooutput' && device.deviceId !== 'default')
     if (selectedInput.value && !audioInputs.value.some(device => device.deviceId === selectedInput.value)) selectedInput.value = ''
     if (selectedOutput.value && !audioOutputs.value.some(device => device.deviceId === selectedOutput.value)) selectedOutput.value = ''
   } catch {
@@ -85,7 +131,7 @@ async function openSettings() {
 async function chooseInput(deviceId: string) {
   settingsError.value = ''
   try {
-    if (room && mic.value) await room.switchActiveDevice('audioinput', deviceId || 'default')
+    if (room && mic.value && !await room.switchActiveDevice('audioinput', deviceId || 'default')) throw Error('input unavailable')
     selectedInput.value = deviceId
     localStorage.setItem('vibecord.audioInput', deviceId)
   } catch { settingsError.value = 'Не удалось переключить микрофон.' }
@@ -144,6 +190,34 @@ function changeVoice(id: string, change: Partial<VoicePreference>) {
 function peerIdentity(id: string, username: string) {
   return people.value.find(p => p.id === id || p.id === username)?.id ?? ''
 }
+let stopSpeakers: (() => void) | undefined
+function startSpeakers(r: Room) {
+  stopSpeakers?.()
+  stopSpeakers = monitorSpeakers(() => {
+    if (room !== r) return []
+    return [r.localParticipant, ...r.remoteParticipants.values()].flatMap(p => {
+      const pub = p.getTrackPublication(Track.Source.Microphone)
+      if (!pub || pub.isMuted || (p === r.localParticipant && deaf.value)) return []
+      return [{ id: p.identity, track: pub.track?.mediaStreamTrack, fallback: p.isSpeaking }]
+    })
+  }, ids => { speakers.value = ids })
+}
+const speakers = shallowRef(new Set<string>())
+const speakingSelf = computed(() => joined.value && mic.value && !deaf.value &&
+  !!room && speakers.value.has(room.localParticipant.identity))
+function memberSpeaking(person: {id:string, username:string, room:string}) {
+  if (!joined.value || person.room !== activeRoom.value) return false
+  if (person.id === authUser.value?.id || person.username === authUser.value?.username) return speakingSelf.value
+  return speakers.value.has(peerIdentity(person.id, person.username))
+}
+const soundsEnabled = ref(localStorage.getItem('vibecord.voiceSounds') !== 'false')
+watch(soundsEnabled, enabled => {
+  localStorage.setItem('vibecord.voiceSounds', String(enabled))
+  if (!enabled) silenceCue()
+})
+function cue(name: Cue) {
+  if (soundsEnabled.value) void playCue(name, selectedOutput.value, outputVolume.value)
+}
 const ownOnline = computed(() => !presenceListError.value && presenceUsers.value.some(p => p.id === authUser.value?.id && p.online))
 function updateOutputVolume() {
   localStorage.setItem('vibecord.outputVolume', String(outputVolume.value))
@@ -161,7 +235,7 @@ const availableScreens = [
 const current = (id: string) => people.value.find(person => person.id === id)
 let room: Room | undefined
 let restoreMic = false
-let stopWindowsAudio: (() => void) | undefined
+let stopWindowAudio: (() => void) | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 let presenceTimer: ReturnType<typeof setInterval> | undefined
 const watching = reactive(new Set<string>())
@@ -172,7 +246,8 @@ function sync() {
   if (!room) return
   mic.value = room.localParticipant.isMicrophoneEnabled
   sharing.value = room.localParticipant.isScreenShareEnabled
-  systemAudio.value = !!room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track
+  systemAudio.value = !!room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track &&
+    (shareKind.value !== 'window' || windowAudioReady.value)
   people.value = Array.from(room.remoteParticipants.values(), p => {
     const screen = p.trackPublications.size > 0 && !!p.getTrackPublication(Track.Source.ScreenShare)
     const pubs = Array.from(p.trackPublications.values())
@@ -184,11 +259,13 @@ function sync() {
     }
     return { id: p.identity, name: p.name || p.identity, screen, watching: watching.has(p.identity), tracks: pubs.flatMap(pub => pub.track ? [pub.track] : []) }
   })
-  const localScreen = !!room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track
+  const localScreen = room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack
+  if (localScreen !== localVideo.value) {
+    localVideo.value = localScreen
+    preview.value = !!localScreen
+  }
   if (localScreen) sharingParticipant.value = room.localParticipant.identity
   else if (sharingParticipant.value === room.localParticipant.identity) sharingParticipant.value = ''
-  if (activeScreen.value && !localScreen && !current(activeScreen.value)?.screen) activeScreen.value = ''
-  if (!activeScreen.value) activeScreen.value = localScreen ? room.localParticipant.identity : people.value.find(p => p.screen)?.id ?? ''
 }
 async function run(action: () => Promise<unknown>) {
   if (busy.value) return
@@ -207,25 +284,31 @@ async function run(action: () => Promise<unknown>) {
 }
 function reset(r: Room) {
   if (room !== r) return
-  stopWindowsAudio?.()
-  stopWindowsAudio = undefined
+  stopWindowAudio?.()
+  stopWindowAudio = undefined
   window.mediaSpike.stopCapture()
   audioNotice.value = ''
+  stopSpeakers?.()
+  stopSpeakers = undefined
+  if (joined.value) cue('user_leave')
   r.removeAllListeners()
   room = undefined
   clearInterval(timer)
+  localVideo.value = undefined
+  preview.value = false
   watching.clear()
   monitors.value = []
   monitorId.value = ''
   joined.value = deaf.value = restoreMic = mic.value = sharing.value = systemAudio.value = false
   people.value = []
   metrics.value = []
-  activeScreen.value = ''
   sharingParticipant.value = ''
   state.value = 'Вне комнаты'
   activeRoom.value = ''
 }
 async function enterRoom(roomId: string) {
+  chatOpen.value = false
+  if (joined.value && activeRoom.value === roomId) return
   if (room) await switchRoom(roomId)
   else await connectToRoom(roomId)
 }
@@ -268,15 +351,26 @@ async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: 
   const r = new Room({ webAudioMix: true })
   room = r
   state.value = 'Подключение'
-  r.on(RoomEvent.TrackPublished, sync).on(RoomEvent.TrackUnpublished, (pub, p) => {
+  function roomCue(name: Cue) {
+    if (room === r && joined.value && !deaf.value && state.value === 'В комнате') cue(name)
+  }
+  r.on(RoomEvent.TrackPublished, pub => {
+    if (pub.source === Track.Source.ScreenShare) roomCue('stream_start')
+    sync()
+  }).on(RoomEvent.TrackUnpublished, (pub, p) => {
+    if (pub.source === Track.Source.ScreenShare) roomCue('stream_end')
     if (pub.source === Track.Source.ScreenShare) watching.delete(p.identity)
     sync()
   })
     .on(RoomEvent.TrackSubscribed, sync).on(RoomEvent.TrackUnsubscribed, sync)
-    .on(RoomEvent.LocalTrackPublished, sync).on(RoomEvent.LocalTrackUnpublished, pub => {
+    .on(RoomEvent.LocalTrackPublished, pub => {
+      if (pub.source === Track.Source.ScreenShare) roomCue('stream_start')
+      sync()
+    }).on(RoomEvent.LocalTrackUnpublished, pub => {
+      if (pub.source === Track.Source.ScreenShare) roomCue('stream_end')
       if (pub.source === Track.Source.ScreenShare) {
-        stopWindowsAudio?.()
-        stopWindowsAudio = undefined
+        stopWindowAudio?.()
+        stopWindowAudio = undefined
         window.mediaSpike.stopCapture()
         audioNotice.value = ''
         const audio = r.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)?.track
@@ -287,10 +381,10 @@ async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: 
       }
       sync()
     })
-    .on(RoomEvent.ParticipantConnected, sync)
-    .on(RoomEvent.ParticipantDisconnected, p => { watching.delete(p.identity); sync() })
-    .on(RoomEvent.Reconnecting, () => { state.value = 'Восстановление связи' })
-    .on(RoomEvent.Reconnected, () => { state.value = 'В комнате'; sync() })
+    .on(RoomEvent.ParticipantConnected, () => { roomCue('user_join'); sync() })
+    .on(RoomEvent.ParticipantDisconnected, p => { roomCue('user_leave'); watching.delete(p.identity); sync() })
+    .on(RoomEvent.Reconnecting, () => { if (room === r) { stopSpeakers?.(); stopSpeakers = undefined; state.value = 'Восстановление связи' } })
+    .on(RoomEvent.Reconnected, () => { if (room === r) { startSpeakers(r); state.value = 'В комнате'; sync() } })
     .on(RoomEvent.Disconnected, () => reset(r))
   try {
     const grant = issuedGrant ?? await window.mediaSpike.token(roomId)
@@ -302,6 +396,9 @@ async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: 
     state.value = 'В комнате'
     sync()
     await r.startAudio()
+    if (room !== r) return
+    startSpeakers(r)
+    cue('user_join')
     let sampling = false
     timer = setInterval(async () => {
       if (sampling) return
@@ -346,6 +443,7 @@ async function register() {
   notice.value = 'Аккаунт создан. Теперь войдите с логином и паролем.'
 }
 async function logout() {
+  closeSettings()
   stopPresence()
   if (room) await room.disconnect()
   try { await window.mediaSpike.auth.logout() }
@@ -366,16 +464,28 @@ async function setMicrophone(enabled: boolean) {
     if (track) await participant.unpublishTrack(track, true)
   }
 }
+async function toggleMicrophone() {
+  const currentRoom = room
+  if (!currentRoom || deaf.value) return
+  const enabled = !currentRoom.localParticipant.isMicrophoneEnabled
+  await setMicrophone(enabled)
+  if (room === currentRoom && currentRoom.localParticipant.isMicrophoneEnabled === enabled)
+    cue(enabled ? 'microphone_on' : 'microphone_off')
+}
 async function toggleDeaf() {
   if (!room) return
+  const currentRoom = room
   if (!deaf.value) {
     restoreMic = room.localParticipant.isMicrophoneEnabled
     await setMicrophone(false)
+    if (room !== currentRoom) return
     deaf.value = true
   } else {
     await setMicrophone(restoreMic)
+    if (room !== currentRoom) return
     deaf.value = false
   }
+  cue(deaf.value ? 'headphones_off' : 'headphones_on')
 }
 async function share() {
   if (!room) return
@@ -386,7 +496,8 @@ async function share() {
   const withAudio = audioRequested.value
   audioNotice.value = ''
 
-  await window.mediaSpike.prepareCapture(kind)
+  windowAudioReady.value = false
+  await window.mediaSpike.prepareCapture(kind, kind === 'window' && withAudio && (portal ? !!appKey.value : wholeApp.value), appKey.value)
   try {
     const displayAudio = kind === 'screen' && windowLoopback && withAudio
       ? ({ restrictOwnAudio: true } as MediaTrackConstraints)
@@ -401,36 +512,42 @@ async function share() {
   } catch (e) { window.mediaSpike.stopCapture(); throw e }
   const video = participant.getTrackPublication(Track.Source.ScreenShare)?.track
   if (!video || !withAudio) return
-  if (kind === 'window' && windowLoopback) {
-    try {
-      const capture = await captureWindowsAudio(() => room === currentRoom && video === participant.getTrackPublication(Track.Source.ScreenShare)?.track)
-      stopWindowsAudio = capture.stop
-      await participant.publishTrack(capture.track, { source: Track.Source.ScreenShareAudio })
-      if (room !== currentRoom || video !== participant.getTrackPublication(Track.Source.ScreenShare)?.track) capture.stop()
-    } catch {
-      stopWindowsAudio?.()
-      stopWindowsAudio = undefined
-      audioNotice.value = 'Звук приложения недоступен. Требуется Windows 11 и компонент захвата из Windows-сборки.'
-    }
-    return
-  }
-  if (!window.mediaSpike.linux) return
-  if (kind === 'window') {
-    try {
-      const capture = await captureApplicationAudio(() => room === currentRoom && video === participant.getTrackPublication(Track.Source.ScreenShare)?.track)
-      stopWindowsAudio = capture.stop
-      await participant.publishTrack(capture.track, { source: Track.Source.ScreenShareAudio })
-      if (room !== currentRoom || video !== participant.getTrackPublication(Track.Source.ScreenShare)?.track) capture.stop()
-      audioNotice.value = 'Передаётся звук всех потоков выбранного приложения.'
-    } catch {
-      stopWindowsAudio?.()
-      stopWindowsAudio = undefined
-      window.mediaSpike.stopCapture()
-      audioNotice.value = 'Система не связала выбранное окно со звуком приложения. Включите воспроизведение до начала показа. На Wayland автоматическая привязка может быть недоступна.'
-    }
-    return
-  }
   const stillSharing = () => room === currentRoom && video === participant.getTrackPublication(Track.Source.ScreenShare)?.track
+  if (kind === 'window') {
+    const report = (connected: boolean) => {
+      if (!stillSharing()) return
+      windowAudioReady.value = connected
+      audioNotice.value = connected ? '' : linux
+        ? 'Нет отдельного источника звука. Видео идёт без звука. Ждём воспроизведения в выбранном окне.'
+        : 'Захват звука остановлен. Проверьте, нет ли второго окна приложения.'
+      sync()
+    }
+    try {
+      const capture = linux
+        ? await captureApplicationAudio(stillSharing, report)
+        : await captureWindowsAudio(stillSharing, () => report(false))
+      if (!stillSharing()) { capture.stop(); return }
+      stopWindowAudio = capture.stop
+      if (!linux) report(true)
+      await participant.publishTrack(capture.track, { source: Track.Source.ScreenShareAudio })
+      if (!stillSharing()) {
+        capture.stop()
+        await participant.unpublishTrack(capture.track)
+      }
+    } catch {
+      if (!stillSharing()) return
+      stopWindowAudio?.()
+      stopWindowAudio = undefined
+      window.mediaSpike.stopCapture()
+      windowAudioReady.value = false
+      systemAudio.value = false
+      audioNotice.value = portal ? 'Видео без звука. Проверьте воспроизведение и доступ к PipeWire.' : linux
+        ? 'Видео без звука. Нужны X11, PipeWire и данные о выбранном окне.'
+        : 'Видео без звука. Закройте другие окна приложения и проверьте наличие компонента захвата Windows 11.'
+    }
+    return
+  }
+  if (!linux) return
   let capture: MediaStream | undefined
   try {
     let deviceId: string
@@ -467,26 +584,47 @@ async function share() {
   }
 }
 
-async function waitForWindowDevice(label: string, active: () => boolean) {
-  for (let attempt = 0; attempt < 12 && active(); attempt++) {
-    const devices = await navigator.mediaDevices.enumerateDevices()
-    const input = devices.find(d => d.kind === 'audioinput' && d.label === label &&
-      !['', 'default', 'communications'].includes(d.deviceId))
-    if (input) return input.deviceId
-    await new Promise(resolve => setTimeout(resolve, 150))
-  }
-  throw Error('isolated window input unavailable')
-}
 function view(id: string) {
   if (watching.has(id)) watching.delete(id)
   else watching.add(id)
   sync()
 }
 async function openShareDialog() {
-  if (linux) await refreshMonitors()
+  wholeApp.value = false
+  appKey.value = ''
+  if (portal) void refreshApps()
+  shareKind.value = 'window'
   shareDialog.value = true
 }
-const watchedPeople = computed(() => people.value.filter(person => watching.has(person.id) && person.screen))
+watch(shareKind, kind => {
+  if (linux && kind === 'screen') void refreshMonitors().catch(() => { monitors.value = [] })
+})
+const publishers = computed(() => people.value.filter(person => person.screen))
+const watchedPeople = computed(() => publishers.value.filter(person => watching.has(person.id)))
+const streamCount = computed(() => watchedPeople.value.length + Number(preview.value && !!localVideo.value))
+function watchAll() {
+  chatOpen.value = false
+  for (const person of publishers.value) watching.add(person.id)
+  sync()
+}
+const gridElement = ref<HTMLElement>()
+const gridSize = ref({ width: 0, height: 0 })
+watch(gridElement, (element, _, cleanup) => {
+  if (!element) return
+  const observer = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect
+    gridSize.value = { width, height }
+  })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+}, { flush: 'post' })
+const gridStyle = computed(() => {
+  const { columns, rows } = streamLayout(streamCount.value, gridSize.value.width, gridSize.value.height)
+  return {
+    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+    gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`
+  }
+})
 function viewerNames(streamId: string) {
   return presenceUsers.value.filter(person => person.online && person.room === activeRoom.value && person.watching?.includes(streamId)).map(person => person.nickname)
 }
@@ -516,17 +654,22 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     <p class="join-footer">Медиаузел · vibe.musiq.su <i></i> Защищённое соединение</p>
   </div>
 </main>
-<main v-else class="app-shell">
-  <aside class="rail"><div class="community-mark" title="VibeCord">V</div><div class="rail-divider"></div><button class="rail-dm" title="Голосовые комнаты">◌</button><button class="rail-add" title="Добавить сообщество">+</button><div class="rail-bottom"><span :class="{ neutral: !ownOnline }"></span></div></aside>
+<main v-else class="app-shell" :class="{ 'with-members': showMembers }">
   <aside class="channel-panel">
-    <header class="community-header"><strong>Круг друзей</strong><span>⌄</span></header>
-    <div class="channel-scroll"><p class="section-label">ГОЛОСОВЫЕ КОМНАТЫ <button title="Добавить комнату">+</button></p>
+    <header class="community-header"><span class="brand-v">V</span>Круг друзей</header>
+    <div class="channel-scroll">
+      <p class="section-label">Текстовые каналы</p>
+      <button class="channel-row chat-channel" :class="{selected:chatOpen,unread}" @click="chatOpen = true">
+        <span class="hash">#</span> общий
+        <span v-if="pings || unread" class="chat-badge" :class="{ping:pings}" :title="'Непрочитанных: '+unread">{{ pings ? '@ ' + pings : unread }}</span>
+      </button>
+      <p class="section-label">Голосовые каналы</p>
       <div v-for="channel in availableScreens" :key="channel.id" class="channel-entry">
-        <button class="channel-row" :class="{ selected: activeRoom === channel.id }" :disabled="busy" @click="run(() => enterRoom(channel.id))">
+        <button class="channel-row" :class="{ selected: !chatOpen && activeRoom === channel.id }" :disabled="busy" @click="run(() => enterRoom(channel.id))">
           <span class="channel-icon"><VoiceIcon name="speaker"/></span><span>{{ channel.name }}</span><span v-if="roomUsers(channel.id).length" class="channel-count">{{ roomUsers(channel.id).length }}</span>
         </button>
         <div v-if="roomUsers(channel.id).length" class="channel-members" :aria-label="`Участники комнаты ${channel.name}`">
-          <div v-for="person in roomUsers(channel.id)" :key="person.id"><div class="channel-member" :title="person.sharing ? 'Сейчас показывает экран' : person.nickname">
+          <div v-for="person in roomUsers(channel.id)" :key="person.id"><div class="channel-member" :class="{ speaking: memberSpeaking(person) }" :title="person.sharing ? 'Сейчас показывает экран' : person.nickname">
             <span class="channel-member-avatar" :class="person.id === authUser?.id ? 'self-member-avatar' : ''">{{ person.nickname.slice(0, 1).toUpperCase() }}<i></i></span>
             <span class="channel-member-name">{{ person.nickname }}</span><span v-if="person.sharing" class="channel-member-live">LIVE</span>
             <button v-if="person.voiceId" class="peer-button" :title="'Громкость · ' + person.nickname" :aria-expanded="selectedVoice === person.id" @click="selectedVoice = selectedVoice === person.id ? '' : person.id"><VoiceIcon :name="preference(person.voiceId).muted ? 'muted' : 'sliders'"/></button>
@@ -538,40 +681,159 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
           </div>
         </div>
       </div>
-      <p class="section-label stream-label">ТРАНСЛЯЦИИ <span v-if="[sharingParticipant, ...people.filter(p => p.screen).map(p => p.id)].filter(Boolean).length" class="live-dot"></span></p>
-      <button v-for="person in [...people.filter(p => p.screen), ...presenceUsers.filter(p => p.online && p.sharing && p.room === activeRoom).map(p => ({id:p.id,name:p.nickname,screen:true}))].filter((p,i,a) => a.findIndex(q => q.id === p.id) === i)" :key="person.id" class="channel-row stream-row" :class="{ selected: watching.has(person.id) }" :title="`Смотрят: ${viewerNames(person.id).join(', ') || 'пока никто'}`" @click="room && view(person.id)">
-        <span class="stream-thumb">▰</span><span class="channel-name">{{ person.name }}</span><span class="stream-viewers">{{ viewerNames(person.id).length }} зр.</span><span class="live-tag">LIVE</span>
+      <p v-if="localVideo || publishers.length" class="section-label stream-label">
+        Трансляции
+        <button v-if="publishers.length > 1 && watchedPeople.length < publishers.length" class="watch-all" @click="watchAll">Смотреть все</button>
+      </p>
+      <button v-if="localVideo" class="channel-row stream-row" :class="{ selected: preview }" :aria-pressed="preview" @click="preview = chatOpen || !preview; chatOpen = false">
+        <VoiceIcon name="screen"/><span class="channel-name">{{ preview ? 'Скрыть просмотр' : 'Мой экран' }}</span><span class="live-tag">LIVE</span>
       </button>
-      <div class="channel-spacer"></div>
-      <div v-if="sharing" class="share-status"><span class="live-dot"></span><div><strong>Вы показываете экран</strong><small>В комнате {{ people.length + 1 }} участника</small></div><button @click="run(share)" title="Остановить показ">■</button></div>
+      <button v-for="person in publishers" :key="person.id" class="channel-row stream-row" :class="{ selected: watching.has(person.id) }" :aria-pressed="watching.has(person.id)" :title="`Смотрят: ${viewerNames(person.id).join(', ') || 'пока никто'}`" @click="if (!chatOpen || !watching.has(person.id)) view(person.id); chatOpen = false">
+        <VoiceIcon name="screen"/><span class="channel-name">{{ person.name }}</span><span class="stream-viewers">{{ watching.has(person.id) ? 'Смотрю' : viewerNames(person.id).length + ' зр.' }}</span><span class="live-tag">LIVE</span>
+      </button>
     </div>
-    <footer class="profile-bar"><div class="avatar self-avatar">{{ authUser?.nickname.slice(0, 1).toUpperCase() }}</div><div class="profile-name"><strong>{{ authUser?.nickname }}</strong><small><span class="online-dot" :class="{ neutral: !ownOnline }"></span>{{ ownOnline ? 'В сети' : 'Нет подтверждения связи' }}</small></div><button class="profile-icon" :class="{ active: mic }" :title="mic ? 'Выключить микрофон' : 'Включить микрофон'" :disabled="busy || deaf" @click="run(() => setMicrophone(!mic))"><VoiceIcon :name="mic ? 'mic' : 'micOff'"/></button><button class="profile-icon" :class="{ active: deaf }" :title="deaf ? 'Включить звук' : 'Отключить звук'" @click="run(toggleDeaf)"><VoiceIcon :name="deaf ? 'muted' : 'headphones'"/></button><button class="profile-icon" title="Настройки" aria-label="Настройки" @click="openSettings"><VoiceIcon name="sliders"/></button><button class="profile-icon" title="Выйти из аккаунта" @click="run(logout)">↪</button></footer>
+    <div v-if="joined" class="call-status">
+      <VoiceIcon name="signal"/><div><strong>{{ state }}</strong>
+      <small>{{ sharing ? (systemAudio ? 'Эфир со звуком' : 'Эфир без звука') : availableScreens.find(c => c.id === activeRoom)?.name }}</small></div>
+    </div>
+    <footer class="profile-bar" :class="{ speaking: speakingSelf }"><div class="avatar self-avatar">{{ authUser?.nickname.slice(0, 1).toUpperCase() }}</div><div class="profile-name"><strong>{{ authUser?.nickname }}</strong><small><span class="online-dot" :class="{ neutral: !ownOnline }"></span>{{ ownOnline ? 'В сети' : 'Нет подтверждения связи' }}</small></div><VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/><button class="profile-icon" title="Настройки" aria-label="Настройки" @click="openSettings"><VoiceIcon name="sliders"/></button><button class="profile-icon" title="Выйти из аккаунта" @click="run(logout)"><VoiceIcon name="exit"/></button></footer>
   </aside>
   <section class="stage">
-    <header class="stage-header"><div class="breadcrumb"><span class="breadcrumb-icon">◉</span><strong>{{ joined ? (people.some(p => p.id === activeScreen && p.screen) || (sharing && activeScreen === room?.localParticipant.identity) ? 'Трансляция' : 'Голосовая комната') : 'Обзор сообщества' }}</strong><span v-if="joined" class="breadcrumb-slash">/</span><span v-if="joined">{{ people.find(p => p.id === activeScreen)?.name ?? (sharing && activeScreen === room?.localParticipant.identity ? 'Ваш экран' : availableScreens.find(c => c.id === activeRoom)?.name ?? 'Голосовая комната') }}</span></div><button class="help-button" title="Информация о сообществе">?</button></header>
+    <header class="stage-header">
+      <div v-if="chatOpen" class="breadcrumb"><span class="hash">#</span><strong>общий</strong>
+        <button class="back-call" @click="chatOpen = false">{{ joined ? 'К звонку' : 'К обзору' }}</button>
+      </div>
+      <div v-else class="breadcrumb"><VoiceIcon :name="joined ? 'speaker' : 'members'"/>
+        <strong>{{ joined ? availableScreens.find(c => c.id === activeRoom)?.name : 'Обзор сообщества' }}</strong>
+        <span v-if="joined">{{ people.length + 1 }}</span>
+      </div>
+      <button class="members-toggle" :aria-pressed="showMembers" title="Участники сообщества" @click="showMembers = !showMembers"><VoiceIcon name="members"/></button>
+    </header>
     <template v-for="person in people" :key="person.id">
       <Playback v-for="track in person.tracks.filter(t => t.source === Track.Source.Microphone)" :key="track.sid" :track="track" :deaf="deaf"/>
     </template>
-    <div class="stage-content">
+    <CommunityChat ref="chatPanel" :key="authUser.id" :user="authUser" :members="presenceUsers" :visible="chatOpen" @unread="updateUnread" @ping="!deaf && cue('message_notification')"/>
+    <div v-show="!chatOpen" class="stage-content" :class="{ calling: joined }">
       <div v-if="error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
       <p v-if="audioNotice" class="audio-warning global-audio-warning" role="status">{{ audioNotice }}</p>
       <template v-if="!joined">
         <div class="home-stage"><div class="home-welcome"><p class="eyebrow">КРУГ ДРУЗЕЙ</p><h1>Привет, {{ authUser?.nickname }}</h1><p>Ты в приложении. Выбери голосовую комнату, чтобы присоединиться к разговору.</p><details class="connection-options"><summary>Настройки соединения</summary><label class="check-label"><input v-model="relay" type="checkbox"> Подключаться через TURN</label></details></div><section class="home-section"><header><h2>Голосовые комнаты</h2><span>{{ availableScreens.length }}</span></header><div class="home-rooms"><button v-for="channel in availableScreens" :key="channel.id" class="home-room" :disabled="busy" @click="run(() => enterRoom(channel.id))"><span class="channel-icon">◉</span><div><strong>{{ channel.name }}</strong><small>{{ presenceUsers.filter(p => p.online && p.room === channel.id).length }} в комнате</small></div><b>↗</b></button></div></section><section class="home-section"><header><h2>Сейчас в VibeCord</h2><span>{{ presenceUsers.filter(p => p.online).length }} в сети</span></header><div class="home-presence"><div v-for="person in presenceUsers" :key="person.id" class="home-person"><div class="avatar" :class="person.online ? 'remote-avatar' : ''">{{ person.nickname.slice(0,1).toUpperCase() }}<i :class="person.online ? 'online-dot' : 'offline-dot'"></i></div><div><strong>{{ person.nickname }} <small>@{{ person.username }}</small></strong><p>{{ !person.online ? 'Не в сети' : person.sharing ? `Транслирует · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : person.room ? `В голосе · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : 'В приложении' }}</p></div><span v-if="person.sharing" class="live-tag">LIVE</span></div><p v-if="!presenceUsers.length" class="empty-streams">Загружаем список участников…</p></div></section><button v-if="authUser?.role === 'admin'" class="home-invite" @click="run(createInvite)">＋ Создать приглашение</button></div>
       </template>
-      <template v-else-if="watchedPeople.length">
-        <div class="streams-grid">
+      <div v-else class="call-layout" :class="{ viewing: streamCount > 0 }">
+        <div v-if="streamCount" ref="gridElement" class="streams-grid" :class="{ multiple: streamCount > 1 }" :style="gridStyle">
+          <StreamViewer v-if="preview && localVideo" name="Мой экран" :local-video="localVideo" :tracks="[]" :viewers="viewerNames(sharingParticipant)" deaf @close="preview = false"/>
           <StreamViewer v-for="person in watchedPeople" :key="person.id" :name="person.name" :tracks="person.tracks" :viewers="viewerNames(person.id)" :deaf="deaf" @close="view(person.id)"/>
 
         </div>
-      </template>
-      <div v-else class="voice-stage"><div class="voice-room-heading"><div class="voice-symbol">◉</div><p class="eyebrow">ГОЛОСОВАЯ КОМНАТА</p><h1>{{ availableScreens.find(c => c.id === activeRoom)?.name ?? 'Голосовая комната' }}</h1><p>Разговоры звучат лучше, когда ты рядом.</p></div><div class="voice-tiles"><div class="voice-tile local-tile"><div class="avatar large self-avatar">{{ authUser?.nickname.slice(0, 1).toUpperCase() }}</div><strong>{{ authUser?.nickname }} <span>(вы)</span></strong><small><span class="online-dot"></span>{{ mic ? 'Микрофон включён' : 'Микрофон выключен' }}</small><span v-if="deaf" class="muted-badge">Звук отключён</span></div><div v-for="person in people" :key="person.id" class="voice-tile"><button v-if="person.screen" class="mini-stream" @click="view(person.id)"><span class="live-dot"></span>{{ watching.has(person.id) ? 'Закрыть трансляцию' : 'Смотреть трансляцию' }} <b>↗</b></button><div class="avatar large remote-avatar">{{ person.name.slice(0, 1).toUpperCase() }}</div><strong>{{ person.name }}</strong><small><span class="online-dot"></span>В комнате</small></div></div><div class="room-actions"><span><span class="online-dot"></span>Подключено к голосу</span><button class="share-button" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/>{{ sharing ? 'Остановить показ' : 'Показать экран' }}</button><span v-if="sharing" class="audio-state">{{ systemAudio ? 'Со звуком' : 'Без системного звука' }}</span></div></div>
-      <div v-if="joined" class="floating-controls"><button :class="{ active: mic }" :disabled="busy || deaf" :title="mic ? 'Выключить микрофон' : 'Включить микрофон'" @click="run(() => setMicrophone(!mic))"><VoiceIcon :name="mic ? 'mic' : 'micOff'"/></button><button :class="{ active: deaf }" :title="deaf ? 'Включить звук' : 'Отключить звук'" @click="run(toggleDeaf)"><VoiceIcon :name="deaf ? 'muted' : 'headphones'"/></button><span></span><button class="leave-control" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button></div>
+        <div class="voice-tiles">
+          <div class="voice-tile local-tile" :class="{ speaking: speakingSelf }">
+            <div class="avatar large self-avatar">{{ authUser.nickname.slice(0, 1).toUpperCase() }}</div>
+            <strong><VoiceIcon v-if="deaf || !mic" :name="deaf ? 'muted' : 'micOff'"/>{{ authUser.nickname }} (вы)</strong>
+          </div>
+          <div v-for="person in people" :key="person.id" class="voice-tile" :class="{ speaking: speakers.has(person.id) }">
+            <button v-if="person.screen && !watching.has(person.id)" class="mini-stream" @click="view(person.id)"><span class="live-dot"/>Смотреть</button>
+            <div class="avatar large remote-avatar">{{ person.name.slice(0, 1).toUpperCase() }}</div>
+            <strong><VoiceIcon v-if="preference(person.id).muted" name="muted"/>{{ person.name }}</strong>
+          </div>
+        </div>
+      </div>
     </div>
+      <div v-if="joined" class="floating-controls"><VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/><button :class="{ casting: sharing }" :disabled="busy" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button><span></span><button class="leave-control" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button></div>
   </section>
-  <aside class="member-panel"><header><strong>Сейчас в сети</strong><span class="member-total">{{ onlineUsers.length }}</span></header><p class="member-group">УЧАСТНИКИ СООБЩЕСТВА</p><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><div v-for="person in onlineUsers" :key="person.id" class="member-item"><div class="avatar" :class="person.id === authUser?.id ? 'self-avatar' : 'remote-avatar'">{{ person.nickname.slice(0,1).toUpperCase() }}<i></i></div><div class="member-meta"><strong>{{ person.nickname }}</strong><small>{{ person.sharing ? `Транслирует · ${availableScreens.find(c => c.id === person.room)?.name ?? 'в комнате'}` : person.room ? `В голосе · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : 'В приложении' }}</small></div><span v-if="person.sharing" class="member-live">LIVE</span></div></div><div v-if="sharing || people.some(p => p.screen)" class="member-hint"><span>▰</span><p><strong>Трансляция доступна</strong><small>Нажми «Смотреть», чтобы открыть её</small></p></div>
-    <footer class="connection-bar"><span class="online-dot" :class="{ neutral: !joined || state !== 'В комнате' }"></span><div><strong>{{ state }}</strong><small>vibe.musiq.su</small></div><button :title="showStats ? 'Скрыть показатели' : 'Показать показатели'" @click="showStats = !showStats">⌁</button></footer>
+  <aside v-if="showMembers" class="member-panel"><header><strong>Сейчас в сети</strong><span class="member-total">{{ onlineUsers.length }}</span></header><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><div v-for="person in onlineUsers" :key="person.id" class="member-item" :class="{ speaking: memberSpeaking(person) }"><div class="avatar" :class="person.id === authUser?.id ? 'self-avatar' : 'remote-avatar'">{{ person.nickname.slice(0,1).toUpperCase() }}<i></i></div><div class="member-meta"><button class="member-mention" :title="'Упомянуть @' + person.username" @click="chatOpen = true; chatPanel?.mention(person)">{{ person.nickname }}</button><small>{{ person.sharing ? `Транслирует · ${availableScreens.find(c => c.id === person.room)?.name ?? 'в комнате'}` : person.room ? `В голосе · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : 'В приложении' }}</small></div><span v-if="person.sharing" class="member-live">LIVE</span></div></div>
   </aside>
   <div v-if="inviteOpen" class="modal-backdrop" @click.self="inviteOpen = false"><div class="invite-modal"><button class="modal-close" @click="inviteOpen = false">×</button><div class="brand-mark">V</div><h2>Приглашение</h2><p>Передай этот одноразовый код одному другу. Он понадобится только при создании аккаунта.</p><textarea class="text-input invite-code" readonly :value="inviteCode"></textarea><button class="primary-button" @click="inviteOpen = false">Готово</button></div></div>
-  <div v-if="settingsOpen" class="modal-backdrop" @click.self="settingsOpen = false"><section class="invite-modal settings-modal" aria-labelledby="settings-title"><button class="modal-close" title="Закрыть настройки" @click="settingsOpen = false">×</button><p class="eyebrow">НАСТРОЙКИ</p><h2 id="settings-title">Голос и звук</h2><label class="field-label">Устройство ввода<select class="text-input" :value="selectedInput" @change="chooseInput(($event.target as HTMLSelectElement).value)"><option value="">Системное устройство по умолчанию</option><option v-for="device in audioInputs" :key="device.deviceId" :value="device.deviceId">{{ device.label || 'Микрофон' }}</option></select></label><label class="field-label">Устройство вывода<select class="text-input" :value="selectedOutput" @change="chooseOutput(($event.target as HTMLSelectElement).value)"><option value="">Системное устройство по умолчанию</option><option v-for="device in audioOutputs" :key="device.deviceId" :value="device.deviceId">{{ device.label || 'Устройство вывода' }}</option></select></label><label class="field-label range-label">Громкость собеседников <span>{{ Math.round(outputVolume * 100) }}%</span><input v-model.number="outputVolume" type="range" min="0" max="1" step="0.01" @input="updateOutputVolume"></label><label class="check-label"><input v-model="noiseSuppression" type="checkbox" @change="updateMicrophoneProcessing"> Шумоподавление</label><label class="check-label"><input v-model="echoCancellation" type="checkbox" @change="updateMicrophoneProcessing"> Подавление эха микрофона</label><p class="settings-note">Изменения микрофона применяются сразу. Выбор устройства сохранится для следующих подключений.</p><p v-if="settingsError" class="error-message" role="alert">{{ settingsError }}</p><button class="primary-button" @click="settingsOpen = false">Готово</button></section></div>
-  <div v-if="shareDialog" class="modal-backdrop" @click.self="shareDialog = false"><div class="invite-modal share-modal"><button class="modal-close" @click="shareDialog = false">×</button><p class="eyebrow">ТРАНСЛЯЦИЯ</p><h2>Что показать?</h2><label class="field-label">Источник<select v-model="shareKind" class="text-input"><option value="window">Окно приложения</option><option value="screen">Весь рабочий стол</option></select></label><label class="check-label"><input v-model="audioRequested" type="checkbox"> Передавать звук</label><label v-if="linux && shareKind === 'screen' && audioRequested" class="field-label">Звук рабочего стола<select v-model="monitorId" class="text-input"><option value="">Автоматически</option><option v-for="device in monitors" :key="device.deviceId" :value="device.deviceId">{{ device.label }}</option></select></label><p v-if="shareKind === 'screen' && windowLoopback && audioRequested" class="join-description">Захватится системный звук, при этом звук самого VibeCord будет исключён, чтобы собеседники не слышали себя с задержкой.</p><p v-else-if="shareKind === 'screen' && linux && audioRequested" class="join-description">Захватится звук выбранного выхода. Linux пока может включить голоса VibeCord; для звука только одного приложения выбери «Окно приложения».</p><p v-else-if="shareKind === 'window' && linux && audioRequested" class="join-description">Передаётся звук приложения выбранного окна. Автоматическая привязка поддерживается в X11; на Wayland может быть недоступна.</p><p v-else-if="shareKind === 'window' && !linux && audioRequested" class="join-description">Будет передан звук приложения выбранного окна. Другие окна того же приложения могут использовать общий звуковой процесс.</p><p v-else class="join-description">Трансляция будет передана без системного звука.</p><p v-if="linux && shareKind === 'screen' && audioRequested && !monitors.length" class="audio-warning">Список выходов пока недоступен. Разрешите приложению доступ к аудио и попробуйте снова.</p><label class="field-label">Качество<select v-model.number="height" class="text-input"><option :value="720">720p</option><option :value="1080">1080p</option></select></label><label class="field-label">Частота кадров<select v-model.number="fps" class="text-input"><option :value="30">30 FPS</option><option :value="60">60 FPS</option></select></label><label class="field-label">Битрейт<input v-model.number="bitrate" class="text-input" type="number" min="1" max="20"> Мбит/с</label><button class="primary-button" @click="shareDialog = false; run(share)">Начать трансляцию</button></div></div>
+  <dialog ref="settingsDialog" class="preferences" aria-label="Настройки" @cancel.prevent="closeSettings" @click.self="closeSettings">
+    <div class="preferences-body">
+      <nav aria-label="Разделы настроек">
+        <h2>Настройки</h2>
+        <button :aria-current="settingsPage === 'audio'" @click="changePage('audio')"><VoiceIcon name="mic"/>Голос и звук</button>
+        <button :aria-current="settingsPage === 'shortcuts'" @click="changePage('shortcuts')"><VoiceIcon name="keyboard"/>Горячие клавиши</button>
+        <button :aria-current="settingsPage === 'sounds'" @click="changePage('sounds')"><VoiceIcon name="speaker"/>Уведомления</button>
+      </nav>
+      <button class="prefs-close" aria-label="Закрыть настройки" title="Закрыть (Esc)" @click="closeSettings">×</button>
+      <section v-if="settingsPage === 'audio'">
+        <h2>Голос и звук</h2>
+        <h3>Устройства</h3>
+        <label class="device-field"><span><VoiceIcon name="mic"/>Микрофон</span>
+          <select :value="selectedInput" @change="chooseInput(($event.target as HTMLSelectElement).value)">
+            <option value="">По умолчанию в системе</option>
+            <option v-for="(device,index) in audioInputs" :key="device.deviceId || index" :value="device.deviceId" :disabled="!device.deviceId">{{ device.label || 'Микрофон ' + (index + 1) }}</option>
+          </select>
+        </label>
+        <label class="device-field"><span><VoiceIcon name="headphones"/>Вывод звука</span>
+          <select :value="selectedOutput" @change="chooseOutput(($event.target as HTMLSelectElement).value)">
+            <option value="">По умолчанию в системе</option>
+            <option v-for="(device,index) in audioOutputs" :key="device.deviceId || index" :value="device.deviceId" :disabled="!device.deviceId">{{ device.label || 'Устройство ' + (index + 1) }}</option>
+          </select>
+        </label>
+        <label class="prefs-volume">Громкость собеседников <output>{{ Math.round(outputVolume * 100) }}%</output>
+          <input v-model.number="outputVolume" type="range" min="0" max="1" step="0.01" @input="updateOutputVolume">
+        </label>
+        <h3>Обработка микрофона</h3>
+        <label class="prefs-toggle"><span>Шумоподавление<small>Снижает фоновый шум и стук клавиш</small></span><input v-model="noiseSuppression" type="checkbox" role="switch" @change="updateMicrophoneProcessing"></label>
+        <label class="prefs-toggle"><span>Подавление эха<small>Помогает при разговоре через колонки</small></span><input v-model="echoCancellation" type="checkbox" role="switch" @change="updateMicrophoneProcessing"></label>
+        <p v-if="settingsError" class="error-message" role="alert">{{ settingsError }}</p>
+      </section>
+      <section v-else-if="settingsPage === 'shortcuts'">
+        <h2>Горячие клавиши</h2>
+        <h3>Голосовая комната</h3>
+        <div class="binding"><span><VoiceIcon name="mic"/>Включить или выключить микрофон</span>
+          <button class="recorder" :aria-pressed="recording" @click="recording ? finish() : recording = true">
+            <template v-if="recording">Нажмите сочетание…</template>
+            <template v-else-if="micKey"><kbd v-for="part in micKey.split('+')" :key="part">{{ part === 'Control' ? 'Ctrl' : part }}</kbd></template>
+            <template v-else>Назначить</template>
+          </button>
+        </div>
+        <p role="status">{{ hint || (recording ? 'Esc — отменить запись' : 'Нажмите на сочетание, чтобы изменить его.') }}</p>
+        <p v-if="detected && !recording" class="key-feedback" role="status">
+          {{ detected }} · {{ !joined ? 'Войдите в голосовую комнату' : deaf ? 'Сначала включите наушники' : busy ? 'Подождите…' : mic ? 'Микрофон включён' : 'Микрофон выключен' }}
+        </p>
+        <div class="binding-actions">
+          <button @click="finish(defaultKey)">По умолчанию</button>
+          <button :disabled="!micKey" @click="finish('')">Убрать сочетание</button>
+        </div>
+        <h3>Область действия</h3>
+        <label class="prefs-toggle"><span>Работать в фоне<small>Даже когда VibeCord свёрнут или открыта игра</small></span><input v-model="background" :disabled="!micKey" type="checkbox" role="switch"></label>
+        <p role="status">{{ !micKey ? 'Сочетание отключено.' : !background ? 'Работает в окне VibeCord во время звонка.' : !joined ? 'Система проверит сочетание при входе в голосовую комнату.' : recording ? 'На время записи переключение отключено.' : registered ? 'Сочетание зарегистрировано в системе.' : 'Сочетание занято или недоступно. Оно работает только в окне VibeCord.' }}</p>
+      </section>
+      <section v-else>
+        <h2>Уведомления</h2>
+        <h3>Звуки интерфейса</h3>
+        <label class="prefs-toggle"><span>Сигналы звонка<small>Микрофон, наушники, участники, трансляции и упоминания</small></span><input v-model="soundsEnabled" type="checkbox" role="switch"></label>
+        <div class="cue-list">
+          <button v-for="(label, name) in cueLabels" :key="name" class="prefs-test" :disabled="!outputVolume" @click="playCue(name, selectedOutput, outputVolume)">
+            <VoiceIcon name="speaker"/>{{ label }}
+          </button>
+        </div>
+        <p>Сигналы воспроизводятся на выбранном устройстве вывода с учётом громкости собеседников.</p>
+      </section>
+    </div>
+  </dialog>
+  <div v-if="shareDialog" class="modal-backdrop" @click.self="shareDialog = false"><div class="invite-modal share-modal"><button class="modal-close" @click="shareDialog = false">×</button><h2>Что показать?</h2>
+    <div class="source-tabs">
+      <button :aria-pressed="shareKind === 'window'" @click="shareKind = 'window'"><VoiceIcon name="maximize"/>Окно</button>
+      <button :aria-pressed="shareKind === 'screen'" @click="shareKind = 'screen'"><VoiceIcon name="screen"/>Весь экран</button>
+    </div>
+    <label class="check-label"><input v-model="audioRequested" type="checkbox"> Передавать звук</label>
+    <template v-if="portal && shareKind === 'window' && audioRequested">
+      <label class="field-label">Звук приложения
+        <select v-model="appKey" class="text-input">
+          <option value="">Выберите приложение</option>
+          <option v-for="app in playbackApps" :key="app.key" :value="app.key">{{ app.name }}</option>
+        </select>
+      </label>
+      <button class="refresh-apps" @click="refreshApps">Обновить список</button>
+    </template>
+    <label v-if="linux && shareKind === 'screen' && audioRequested" class="field-label">Звук рабочего стола<select v-model="monitorId" class="text-input"><option value="">Автоматически</option><option v-for="device in monitors" :key="device.deviceId" :value="device.deviceId">{{ device.label }}</option></select></label><p v-if="shareKind === 'screen' && windowLoopback && audioRequested" class="join-description">Захватится системный звук, при этом звук самого VibeCord будет исключён, чтобы собеседники не слышали себя с задержкой.</p><p v-else-if="shareKind === 'screen' && linux && audioRequested" class="join-description">Захватится звук выбранного выхода. Linux пока может включить голоса VibeCord; для звука только одного приложения выбери «Окно приложения».</p><p v-else-if="shareKind === 'window' && audioRequested" class="join-description">
+      {{ portal ? 'Wayland не связывает звук с окном. Включите воспроизведение и выберите приложение. Будут слышны все его окна и вкладки.' : wholeApp ? 'Могут быть слышны все окна и вкладки приложения.' : linux
+        ? 'Только звук выбранного окна. Если PipeWire не указывает окно X11, эфир пойдёт без звука.'
+        : 'Windows 11 передаёт звук процесса окна, включая его вкладки. При обнаружении второго окна того же процесса звук отключится.' }}
+    </p><p v-else class="join-description">Трансляция будет передана без системного звука.</p>
+    <details class="share-options">
+      <summary>{{ height }}p · {{ fps }} FPS · {{ bitrate }} Мбит/с</summary>
+      <label v-if="!portal && shareKind === 'window' && audioRequested" class="check-label"><input v-model="wholeApp" type="checkbox"> Звук всего приложения</label>
+      <label class="field-label">Качество<select v-model.number="height" class="text-input"><option :value="720">720p</option><option :value="1080">1080p</option></select></label><label class="field-label">Частота кадров<select v-model.number="fps" class="text-input"><option :value="30">30 FPS</option><option :value="60">60 FPS</option></select></label><label class="field-label">Битрейт<input v-model.number="bitrate" class="text-input" type="number" min="1" max="20"> Мбит/с</label>
+    </details>
+    <button class="primary-button" :disabled="portal && shareKind === 'window' && audioRequested && !appKey" @click="shareDialog = false; run(share)">{{ shareKind === 'window' ? 'Выбрать окно' : 'Выбрать экран' }}</button></div></div>
 </main></template>

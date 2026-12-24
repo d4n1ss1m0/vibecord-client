@@ -1,5 +1,12 @@
 interface Window {
   mediaSpike: {
+    bindMicShortcut(key: string): Promise<boolean>
+    onMicShortcut(callback: (key: string) => void): () => void
+    chat: {
+      history(direction:'before'|'after', cursor:string): Promise<{messages:import('./chat').Message[], more:boolean}>
+      send(id:string,text:string): Promise<import('./chat').Message>
+      subscribe(callback:()=>void): ()=>void
+    }
     auth: {
       register(input: {invite_code: string, username: string, nickname: string, password: string}): Promise<{user: {id:string,username:string,nickname:string,role:'admin'|'member'}}>
       login(input: {username: string, password: string}): Promise<{user: {id:string,username:string,nickname:string,role:'admin'|'member'}, persistent:boolean}>
@@ -12,11 +19,11 @@ interface Window {
       list(): Promise<{users:Array<{id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[]}>}>
     }
     token(room: string): Promise<{url: string, token: string}>
-    prepareCapture(kind: 'window' | 'screen'): Promise<void>
-    windowAudio(mode: 'window' | 'stream'): Promise<string | null>
+    portal: boolean
+    playbackApps(): Promise<Array<{key:string, name:string}>>
+    prepareCapture(kind: 'window' | 'screen', wholeApp: boolean, appKey: string): Promise<void>
     applicationAudio(): Promise<string[]>
     windowsAudio(): Promise<{ready:boolean, pcm:Uint8Array}>
-    verifyWindowAudio(): Promise<boolean>
     stopCapture(): void
     linux: boolean
     loopback: boolean

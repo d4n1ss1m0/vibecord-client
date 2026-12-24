@@ -1,14 +1,17 @@
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, safeStorage, session } = require('electron')
+const { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, session } = require('electron')
+const { setupChat } = require('./chat.cjs')
+const { micShortcut } = require('./mic-shortcut.cjs')
 const path = require('node:path')
 const fs = require('node:fs')
 const { startWindowsAudio } = require('./windows-audio.cjs')
-const { openWindowAudio, openApplicationAudio } = require('./window-audio.cjs')
+const { openApplicationAudio, listApps } = require('./window-audio.cjs')
 const { pathToFileURL } = require('node:url')
 
 const entry = path.resolve(__dirname, '../dist/index.html')
 const page = pathToFileURL(entry).href
 if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY) {
   app.commandLine.appendSwitch('disable-vulkan')
+  app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
 }
 app.whenReady().then(async () => {
   const deploymentFile = path.resolve(__dirname, '../deployment.json')
@@ -36,6 +39,7 @@ app.whenReady().then(async () => {
     return true
   }
   const clearSession = async () => {
+    stopChat()
     clearInterval(presenceTimer)
     presenceTimer = undefined
     presenceState = { room: '', sharing: false, watching: [] }
@@ -43,9 +47,9 @@ app.whenReady().then(async () => {
     await fs.promises.rm(sessionFile, { force: true })
     await fs.promises.rm(sessionFile + '.tmp', { force: true })
   }
-  const request = async (route, body, token = '') => {
+  const request = async (route, body, token = '', method = 'POST') => {
     const res = await fetch(new URL(route, api), {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'error', signal: AbortSignal.timeout(10000)
     })
     let data
@@ -81,13 +85,27 @@ app.whenReady().then(async () => {
     if (!res.ok) throw Error('HTTP ' + res.status)
     return (await res.json()).user
   }
+  const portal = process.platform === 'linux' && !!(process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland')
   const win = new BrowserWindow({
+    autoHideMenuBar: true,
     ...(app.isPackaged ? { icon: path.join(app.getAppPath(), 'vibecord.png') } : {}),
     width: 980, height: 760, backgroundColor: '#171c21',
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+    webPreferences: { additionalArguments: portal ? ['--vibecord-wayland'] : [], preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
   const wc = win.webContents
   const trusted = frame => !win.isDestroyed() && frame && frame === wc.mainFrame && frame.url === page
+  const stopChat = setupChat({ ipcMain, wc, trusted, api, token: () => sessionToken, request })
+  const shortcut = micShortcut(globalShortcut, key => {
+    if (!wc.isDestroyed() && trusted(wc.mainFrame)) wc.send('voice:toggle-mic', key)
+  })
+  ipcMain.handle('voice:shortcut', (event, key) => {
+    if (!trusted(event.senderFrame)) return false
+    return shortcut.bind(key)
+  })
+  wc.on('did-start-loading', shortcut.clear)
+  wc.on('render-process-gone', shortcut.clear)
+  wc.on('destroyed', shortcut.clear)
+  app.on('will-quit', shortcut.clear)
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('will-navigate', event => event.preventDefault())
   const ses = session.defaultSession
@@ -99,59 +117,38 @@ app.whenReady().then(async () => {
     (['media','display-capture'].includes(perm) || (perm === 'fullscreen' && details.isMainFrame)))
   ses.setPermissionRequestHandler((contents, perm, cb, details) => cb(contents === wc && wc.getURL() === page &&
     details.isMainFrame && (perm === 'fullscreen' || perm === 'display-capture' || (perm === 'media' && details.mediaTypes?.every(type => type === 'audio')))))
-  let requestedKind, selectedWindow, windowAudio, controller, windowsAudio, applicationAudio
+  let requestedKind, selectedWindow, wholeApp, explicitApp, controller, windowsAudio, applicationAudio
   function clearCapture() {
     controller?.abort()
-    requestedKind = selectedWindow = windowAudio = controller = windowsAudio = applicationAudio = undefined
+    requestedKind = selectedWindow = wholeApp = explicitApp = controller = windowsAudio = applicationAudio = undefined
   }
   wc.on('destroyed', clearCapture)
   wc.on('render-process-gone', clearCapture)
-  ipcMain.handle('capture:prepare', (event, kind) => {
+  ipcMain.handle('capture:apps', async event => {
+    if (!trusted(event.senderFrame) || !portal) return []
+    return listApps()
+  })
+  ipcMain.handle('capture:prepare', (event, kind, appAudio = false, appKey = '') => {
     if (!trusted(event.senderFrame) || !['screen', 'window'].includes(kind)) throw Error('invalid_request')
     clearCapture()
+    wholeApp = appAudio === true
+    explicitApp = portal && wholeApp && typeof appKey === 'string' ? appKey : ''
     requestedKind = kind
     controller = new AbortController()
-  })
-  async function pickAudioStream(nodes) {
-    if (!nodes.length) return
-    const labels = nodes.map(({ info: { props: p } }) => {
-      const app = p['application.name'] || p['node.name'] || 'Приложение'
-      const media = p['media.name'] || 'Воспроизведение'
-      return String(app).slice(0, 60) + ' · ' + String(media).slice(0, 80) + ' (#' + p['object.serial'] + ')'
-    })
-    const { response } = await dialog.showMessageBox(win, {
-      title: 'Звук трансляции', message: 'Выберите поток, который воспроизводит нужное окно',
-      detail: 'Для Linux будут включены все звуковые потоки того же приложения. Выберите любой его звучащий поток.',
-      buttons: ['Без звука', ...labels], defaultId: 0, cancelId: 0, noLink: true
-    })
-    return nodes[response - 1]
-  }
-  ipcMain.handle('capture:window-audio', async (event, mode) => {
-    if (!trusted(event.senderFrame) || !selectedWindow || !controller || !['window', 'stream'].includes(mode)) return null
-    const capture = controller
-    try {
-      const route = await openWindowAudio(selectedWindow, capture.signal, mode === 'stream' ? pickAudioStream : undefined)
-      if (capture.signal.aborted) return null
-      windowAudio = route
-      return route?.name ?? null
-    } catch { return null }
   })
   ipcMain.handle('capture:application-audio', async event => {
     if (!trusted(event.senderFrame) || !selectedWindow || !controller || process.platform !== 'linux') throw Error('invalid_capture')
     const capture = controller
-    if (!applicationAudio) applicationAudio = await openApplicationAudio(selectedWindow, capture.signal)
+    const session = applicationAudio ?? await openApplicationAudio(selectedWindow, capture.signal, wholeApp, explicitApp)
     if (capture.signal.aborted) return []
-    if (!applicationAudio) throw Error('application_audio_not_selected')
-    return applicationAudio.sources()
+    if (!session) throw Error('application_audio_not_selected')
+    applicationAudio = session
+    return session.sources()
   })
   ipcMain.handle('capture:windows-audio', event => {
     if (!trusted(event.senderFrame) || !selectedWindow || !controller) throw Error('invalid_capture')
-    if (!windowsAudio) windowsAudio = startWindowsAudio(selectedWindow, controller.signal)
+    if (!windowsAudio) windowsAudio = startWindowsAudio(selectedWindow, controller.signal, wholeApp)
     return windowsAudio.read()
-  })
-  ipcMain.handle('capture:verify', async event => {
-    if (!trusted(event.senderFrame)) return false
-    try { return Boolean(await windowAudio?.verified()) } catch { return false }
   })
   ipcMain.on('capture:stop', event => { if (trusted(event.senderFrame)) clearCapture() })
   ses.setDisplayMediaRequestHandler(async (req, cb) => {
@@ -163,7 +160,7 @@ app.whenReady().then(async () => {
       if (!kind || !capture) return cb(null)
       const sources = await desktopCapturer.getSources({ types: [kind], thumbnailSize: {width: 0, height: 0} })
       if (!sources.length) return cb(null)
-      const { response } = await dialog.showMessageBox(win, {
+      const { response } = sources.length === 1 && portal ? { response: 1 } : await dialog.showMessageBox(win, {
         title: 'Демонстрация экрана', message: 'Выберите источник для публикации',
         buttons: ['Отмена', ...sources.map(source => source.name)], defaultId: 0, cancelId: 0, noLink: true
       })

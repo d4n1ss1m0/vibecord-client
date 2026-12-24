@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { playbackStreams, findPlayback, hasIsolatedLinks } = require('../electron/window-audio.cjs')
+const { playbackStreams, windowStreams, playbackApps, hasIsolatedLinks } = require('../electron/window-audio.cjs')
 
 function node(id, mediaClass, props) {
   return { id, type: 'PipeWire:Interface:Node', info: { props: {
@@ -16,16 +16,30 @@ const capture = node(5, 'Stream/Input/Audio', { 'node.name': 'trial-input' })
 const nodes = [selected, other, monitor, microphone, capture]
 const link = output => ({ type: 'PipeWire:Interface:Link', info: { 'input-node-id': 5, 'output-node-id': output } })
 
-test('the manual picker only includes playback streams', () => {
+test('capture only considers playback streams', () => {
   assert.deepEqual(playbackStreams(nodes), [selected, other])
 })
 
-test('automatic selection requires a unique window on the same display', () => {
-  assert.equal(findPlayback(nodes, 'window:123:0', ':0'), selected)
+test('match all tracks of the requested X11 window without widening to the application', () => {
+  const app = { 'application.name': 'Firefox', 'application.process.binary': 'firefox' }
+  const track = (id, xid) => node(id, 'Stream/Output/Audio', {
+    ...app, 'window.x11.display': ':0', 'window.x11.xid': xid
+  })
+  const a = track(7, 123), b = track(8, '123')
+  const graph = [a, b, track(9, 124), track(10, undefined), microphone, monitor]
+  assert.deepEqual(windowStreams(graph, 'window:123:0', ':0'), [a, b])
   for (const id of ['screen:123:0', 'window:0:0', 'window:99:0'])
-    assert.equal(findPlayback(nodes, id, ':0'), undefined)
-  assert.equal(findPlayback(nodes, 'window:123:0', ':1'), undefined)
-  assert.equal(findPlayback([...nodes, selected], 'window:123:0', ':0'), undefined)
+    assert.deepEqual(windowStreams(graph, id, ':0'), [])
+  assert.deepEqual(windowStreams(graph, 'window:123:0', ':1'), [])
+  assert.deepEqual(windowStreams(graph, 'window:123:0', undefined), [])
+})
+
+test('portal lists a single app for multiple playback streams, excluding VibeCord and inputs', () => {
+  const app = { 'application.name': 'Firefox', 'application.process.binary': 'firefox' }
+  const graph = [node(1, 'Stream/Output/Audio', app), node(2, 'Stream/Output/Audio', app),
+    node(3, 'Stream/Output/Audio', {...app, 'application.name':'VibeCord'}),
+    node(4, 'Audio/Source', {...app, 'application.name':'Microphone'}), monitor]
+  assert.deepEqual(playbackApps(graph).map(a => a.name), ['Firefox · firefox'])
 })
 
 test('verify every incoming link and require the original playback serial', () => {

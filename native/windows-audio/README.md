@@ -2,7 +2,7 @@
 
 Targets Windows 11 x64. Maps the selected desktopCapturer window handle to a PID and captures that process tree using WASAPI process loopback. PCM16 stereo at 48 kHz is sent through a private pipe, bounded IPC batches and an AudioWorklet into the LiveKit ScreenShareAudio publication. No virtual audio driver is required.
 
-Windows can share audio processes between windows. Capture can include multiple windows of one app, or be silent if the audio process is outside the selected tree. There is no microphone or system mix fallback.
+The helper accepts HWND, parent PID and window or application mode. Window mode rejects other visible non-tool windows owned by the same PID and rechecks during capture. Windows can share audio processes between windows. Capture can include multiple windows of one app, or be silent if the audio process is outside the selected tree. There is no microphone or system mix fallback.
 
 ## Build
 
