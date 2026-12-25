@@ -1,3 +1,16 @@
+# Development checkpoint — 2026-12-25
+
+Desktop 0.12.0 was built from `bbf2786` on `release/client-v0.12.0`. The local remote-tracking ref for that release points to the same commit. The client uses REST and WSS 0.11.0 from backend `cf2a173`, with infrastructure pin `03c4930`. Local checkpoint branches are named `checkpoint/vibecord-0.12.0`.
+
+- Chat includes direct conversations, replies, reactions, server emoji and video previews. Profiles support avatars, banners and signatures. Presence adds manual modes, automatic idle and notification suppression in DND.
+- The tray keeps calls active when hiding the window. PiP floats a single video track and leaves audio in the main viewer. F8 and Insert support opt-in global microphone toggling. Single letters and digits stay local outside editors.
+- Linux artifact `release/VibeCord-0.12.0-x86_64.AppImage` has SHA-256 `0c58fc5a99164d4bb415e138e12d357f35f6855e58f1101491f0ec2d54632046`. The build used the verified Electron 45.8.2 ZIP, the previous 0.8.2 AppImage runtime and PipeWire tools, and a temporary SquashFS packer. Extracted files matched staging. Keep the binary and checksum separately from Git.
+- Production build, typecheck and 38 client tests passed. Browser checks used test data and a synthetic video stream. Native Electron launch was blocked by the local sandbox. Windows installer workflow runs on release branch pushes. Its latest result and artifact remain unverified.
+- VPS output confirmed backend 0.11.0, migrations 001–009 and HTTP 401 on unauthenticated emoji, direct and status routes. Do not downgrade to a backend without DM authorization against live private messages.
+- Next check the Windows installer artifact, then test authenticated DMs and attachments with two accounts, third-party access denial, status changes, tray restore, PiP and global shortcuts on Windows and Linux. See [proposed improvements](IMPROVEMENTS.md).
+
+---
+
 # Development checkpoint — 2026-12-24
 
 Desktop 0.8.2 uses REST and WSS contract 0.8.0 from backend commit 0424622. The local checkpoint branch in each repository is checkpoint/vibecord-0.8.2.
