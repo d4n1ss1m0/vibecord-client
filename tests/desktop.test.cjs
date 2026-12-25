@@ -1,0 +1,91 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { setupTray } = require('../electron/tray.cjs')
+const { setupPip } = require('../electron/pip.cjs')
+const ts = require('typescript')
+const { readFileSync } = require('node:fs')
+const { runInNewContext } = require('node:vm')
+
+test('tray prompts once, restores a hidden window and lets explicit quit finish', async()=>{
+  const app = new EventEmitter(), win = new EventEmitter()
+  let tray, menu, prompts=0, hidden=0, focused=0, prevented=0, destroyed=false
+  app.quit=()=>{ app.emit('before-quit'); win.emit('close',event); app.emit('will-quit') }
+  Object.assign(win,{webContents:{isCrashed:()=>false},hide(){hidden++},show(){},focus(){focused++},isDestroyed:()=>false,isMinimized:()=>false})
+  class Tray extends EventEmitter {
+    constructor(){super();tray=this}
+    setToolTip(){}
+    setContextMenu(items){menu=items}
+    isDestroyed(){return destroyed}
+    destroy(){destroyed=true}
+  }
+  setupTray({app,Tray,Menu:{buildFromTemplate:items=>items},
+    nativeImage:{createFromPath:()=>({isEmpty:()=>false,resize(){}})},
+    dialog:{showMessageBox:async()=>({response:prompts++ ? 0 : 2})}},win,'test.png')
+  const event={preventDefault(){prevented++}}
+  const close=()=>win.listeners('close')[0](event)
+  await close()
+  assert.equal(hidden,0)
+  await close()
+  tray.emit('click')
+  await close()
+  app.emit('second-instance')
+  assert.deepEqual([prompts,hidden,focused,prevented],[2,2,2,3])
+  menu.at(-1).click()
+  assert.ok(destroyed)
+  assert.equal(prevented,3)
+})
+
+test('inaccessible tray leaves standard close behavior intact',()=>{
+  const win=new EventEmitter()
+  setupTray({app:new EventEmitter(),nativeImage:{createFromPath:()=>({isEmpty:()=>true})}},win,'')
+  assert.equal(win.listenerCount('close'),0)
+})
+
+test('only allow the trusted local viewer to open a single blank PiP window',()=>{
+  const wc = new EventEmitter()
+  wc.setWindowOpenHandler=fn=>wc.open=fn
+  setupPip(wc,frame=>frame==='trusted')
+  const target={url:'about:blank',frameName:'vibecord-pip'}
+  assert.equal(wc.open(target).action,'deny')
+  wc.mainFrame='trusted'
+  assert.equal(wc.open({...target,url:'https://example.org'}).action,'deny')
+  assert.equal(wc.open({...target,frameName:'other'}).action,'deny')
+  assert.ok(wc.open(target).overrideBrowserWindowOptions.alwaysOnTop)
+  const child=new EventEmitter()
+  let closed=false
+  Object.assign(child,{setMenu(){},setAlwaysOnTop(){},isDestroyed:()=>closed,destroy(){closed=true},
+    webContents:Object.assign(new EventEmitter(),{setWindowOpenHandler(fn){this.open=fn}})})
+  wc.emit('did-create-window',child)
+  assert.equal(wc.open(target).action,'deny')
+  assert.equal(child.webContents.open(target).action,'deny')
+  wc.emit('render-process-gone')
+  assert.ok(closed)
+})
+
+test('PiP follows video only, switches owners and releases the window without stopping the call',()=>{
+  const api={}, popup=new EventTarget()
+  let video, opens=0, releases=0
+  Object.assign(popup,{closed:false,focus(){},close(){this.closed=true},
+    document:{createElement:()=>({style:{}}),body:{style:{},replaceChildren(v){video=v}}}})
+  runInNewContext(ts.transpile(readFileSync(require.resolve('../src/pip.ts'),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),{
+    exports:api,window:{open(){opens++;return popup}},MediaStream:class{constructor(tracks){this.tracks=tracks}}
+  })
+  const track=()=>Object.assign(new EventTarget(),{kind:'video',readyState:'live'})
+  const a=track(),b=track()
+  const first=api.floatVideo(a,'A',()=>releases++,()=>{})
+  const old=video
+  api.floatVideo(b,'B',()=>releases++,()=>{})
+  first()
+  assert.equal(old.srcObject,null)
+  assert.equal(opens,1)
+  assert.equal(video.srcObject.tracks[0],b)
+  assert.equal(video.muted,true)
+  a.dispatchEvent(new Event('ended'))
+  assert.equal(popup.closed,false)
+  b.dispatchEvent(new Event('ended'))
+  assert.equal(popup.closed,true)
+  assert.equal(video.srcObject,null)
+  assert.equal(releases,2)
+})

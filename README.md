@@ -1,6 +1,6 @@
 # Desktop media trial
 
-This client consumes backend contract 0.6.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After sign-in the app opens the community overview and reports online members, their voice room and whether they are sharing. LiveKit is connected only after selecting a voice room. The backend must configure the room IDs `lounge` and `games` before room switching is available. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
+This client consumes backend contract 0.11.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
 
 ## Install the desktop build
 
@@ -20,7 +20,7 @@ MEDIA_ORIGIN=https://media.example.org npm start
 
 On Windows PowerShell, set `$env:MEDIA_ORIGIN = "https://media.example.org"` then run `npm start`. Substitute the deployment hostname. The renderer consumes the API contract identified by contract.lock. The main process accepts account credentials only from the bundled top-level page and sends them to the configured HTTPS origin. Session tokens never enter the renderer and are persisted only through Electron safeStorage when its OS-backed store is available. The SFU uses WSS on that same host.
 
-In a voice room, use the sliders button beside a participant in the channel list to change their voice level or mute them locally. Voice levels range from 0 to 200% using the LiveKit Web Audio gain graph. Levels are saved on this device per signed-in account. Stream volume is controlled in its viewer.
+Click a member in the voice channel list or the right roster to open their profile. The card shows live presence, voice room and audio state. Use it to mention them in chat, change their voice level or mute them locally. Click outside or press Escape to close. Voice levels range from 0 to 200% using the LiveKit Web Audio gain graph. Levels are saved on this device per signed-in account. Stream volume is controlled in its viewer.
 
 Start muted. Enable the microphone, select a screen or window and opt in separately to each friend's broadcast. Muting stops and unpublishes the microphone track. Screen audio has its own publication and stays attached to its viewer. Opening settings lists devices without starting microphone capture. Deafen also mutes the microphone. Undeafen restores the preference. The capture size, FPS and bitrate controls set targets. The measurements show encoder/receiver RTP readings and the selected ICE candidate when reported. Missing values appear as dashes. A published audio track can still be silent. Verify audible output at a second machine with the publisher microphone muted.
 
@@ -78,10 +78,52 @@ Select each publisher under **Трансляции** or click **Смотреть
 
 Open **Настройки** next to your profile. **Голос и звук** manages the input, output, voice volume and microphone processing. Devices refresh when the list changes. **Уведомления** controls local cues and offers a playback check.
 
-In **Горячие клавиши**, click the binding to record Ctrl or Alt with a physical letter, number or F1–F12. Shift is optional. Esc cancels recording. The default Ctrl+Shift+M toggles the microphone during a call, unless deafened or busy. Bindings persist on this device. Background registration is opt-in and limited to the joined room. The focused window handles key presses even when system registration reports success. The two event paths are deduplicated. In the window, number-row and numpad digits are equivalent. The shortcuts panel shows the last input path and microphone state when testing a binding. On Wayland, compositor and portal support determine whether global registration works.
+In **Горячие клавиши**, click the binding and press a single letter, digit, F1–F12, Insert, or a supported combination with Ctrl or Alt and optional Shift. Esc cancels recording. The default Ctrl+Shift+M toggles the microphone during a call unless deafened or busy. Bindings persist on this device. Single letters and digits work outside editors in VibeCord only. For a single global key, choose F8 or Insert and enable **Работать в фоне**. Background registration is opt-in and limited to the joined room. Focused and system presses are deduplicated. In the window, number-row and numpad digits are equivalent. The shortcuts panel shows the last input path and microphone state when testing a binding. On Wayland, compositor and portal support determine whether global registration works.
 
-### General chat
+### Desktop controls (0.12.0)
 
-Select **# общий** with or without joining voice. Switching views keeps voice and existing stream subscriptions active. Press Enter to send, Shift+Enter for a line break. Type @ and search by nickname or username. Use arrows and Tab or Enter to complete, or click a name in the roster or chat. Mentions use the account login. A highlighted row, unread badge and optional message sound identify incoming mentions. Old history does not play sounds. The read position is local to this account and device. The badge counts loaded unread messages, starting with the latest 50 on reopen.
+Closing the main window prompts once per run before enabling close-to-tray. Hiding keeps the current voice, microphone, sharing and viewing state. Reopen through the tray or by launching the same app profile again. Use **Выйти из VibeCord** in the tray menu to quit. If tray creation fails the close button exits normally. Linux desktop environments may require an indicator extension to display the tray.
 
-The main process holds credentials, obtains short-lived WebSocket tickets, and fetches authenticated pages after change notifications. A periodic REST refresh catches missed events. Sending the same unchanged draft after a network error reuses its client UUID. Requires backend and reverse proxy support for the 0.6.0 chat contract.
+Use **Картинка в картинке** next to fullscreen to float a shared screen or local preview. The resizable window reuses the active video track and leaves audio in the main viewer. Choosing a different broadcast replaces the floating video. Escape or closing the floating window leaves the subscription intact. Ending the stream, closing the viewer or leaving the call closes its floating window. Always-on-top behavior depends on the window manager.
+
+To check on Windows and Linux, join a test room, assign F8, check mute once per press with the app focused and hidden, and verify that leaving releases the binding. Test Alt+2 and a single M while typing. Switch between two PiP sources, verify silent local preview, remote volume and deafen, hide and restore the app, then exit via tray.
+
+### Shared channels
+
+Select **# общий** with or without joining voice. Switching views keeps voice and existing stream subscriptions active. Press Enter to send, Shift+Enter for a line break. Type @ and search by nickname or username. Use arrows and Tab or Enter to complete, or click a name in the roster or chat. Mentions use the account login. A highlighted row, unread badge and optional message sound identify incoming mentions. Old history does not play sounds. Read position follows your account across devices. A focused channel at the bottom advances its cursor. Administrators can use + beside each section to create channels. The right roster includes offline accounts.
+
+The main process holds credentials, obtains short-lived WebSocket tickets, and fetches authenticated pages after change notifications. A periodic REST refresh catches missed events. Sending the same unchanged draft after a network error reuses its client UUID. Deploy backend 0.8.0 and update the proxy before upgrading clients. Desktop notifications hide message contents and open the relevant channel when clicked. Toggle them in Настройки → Уведомления.
+
+Paste, drop or pick one file per message (100 MiB). PNG, JPEG, GIF and WebP files up to 16 MiB preview inline without file labels. Hover the image or focus its save button with Tab to download it. The first direct HTTPS image link per message (GIF, PNG, JPEG or WebP) previews only after a click. The external host can see the viewer’s IP address. Downloads require selecting a new filename if the destination exists.
+
+### Chat formatting (desktop 0.8.1)
+
+Adjacent messages from the same account in one channel share a heading when the gap is at most five minutes and the local calendar date is unchanged. Hover a continuation to see its time. This also applies to existing history. Individual message IDs and unread counts are unchanged.
+
+Use **bold**, *italic*, ~~strikethrough~~, double underscores for underline, backticks for inline code and triple backticks for code blocks. Raw HTML stays plain text. HTTP, HTTPS and www links open in the system browser. Markdown links display the destination host alongside the label. Arbitrary web pages are never fetched automatically. No additional backend migration is needed for formatting.
+
+### Voice mute indicators
+
+Members who are in a voice room show microphone-off and headphones-off icons in the room list and online roster. Their state is sent through the authenticated presence heartbeat and refreshed immediately after a local toggle.
+
+### Profile editor (0.9.0)
+
+Click your avatar in the bottom left, choose Мой профиль in settings or edit from your own member card. Select a static PNG, WebP or JPEG up to 10 MiB and 32 megapixels, adjust the crop, then save. Names and signatures are visible to all community members. Login and mentions keep using the original username. The profile editor requires REST 0.9.0.
+
+### Emoji, reactions and replies (0.10.0)
+
+Use the smile button to insert Unicode or server emoji at the caret. Admins can add PNG, JPEG or WebP images up to 5 MiB. The client fits them into static transparent 64×64 PNGs. Type a registered name between colons (for example `:cat:`) to use it inline. Hover a message or tab to its actions to react or reply. Click a reaction to toggle it, hover to see names, or click a quote to jump to the original. Escape cancels a pending reply. Replies do not automatically ping the author.
+
+### Video link previews
+
+The first supported public video link among the first 32 links in a message gets a clickable card near the viewport. YouTube (including Shorts, live and youtu.be), Vimeo and Dailymotion open in the system browser at the original URL. The desktop client automatically requests oEmbed metadata and an optional cover from fixed provider and CDN hosts. These hosts see the viewer IP and the public video ID. No chat credentials, provider cookies, tracking parameters or message text are sent. The client ignores remote HTML, rejects redirects and caches up to 32 results in memory. An unavailable preview leaves the link usable. No server update is required for cards.
+
+### Direct messages and presence (0.11.0)
+
+Click another member, including an offline member, and choose **Написать сообщение**. Reopen conversations under **Личные сообщения**. Each dialog has its own draft, history, unread count, attachments, replies and reactions. Server-side access is limited to the pair. Server operators with database access can read messages.
+
+Click your name at the bottom left to set a saved status. Online automatically switches to idle after five minutes without system input on all active sessions, subject to OS idle reporting and the 15-second heartbeat. Manual idle stays until changed. DND suppresses chat sounds and desktop alerts while unread counts continue. Invisible appears offline in the roster. Joining voice still exposes your presence to participants in that call. See [proposed improvements](docs/IMPROVEMENTS.md).
+
+### Windows release branches
+
+A push to `release/client-v*` triggers **Windows installer** for the configured trial origin. The workflow compiles the native window audio helper, runs tests, verifies the Electron ZIP, and uploads the NSIS installer as **VibeCord-Windows-x64**. Manual dispatch accepts a custom HTTPS origin. Pull requests run compilation and tests only.

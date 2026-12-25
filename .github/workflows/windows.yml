@@ -1,5 +1,7 @@
 name: Windows installer
 on:
+  push:
+    branches: ['release/client-v*']
   workflow_dispatch:
     inputs:
       origin:
@@ -31,10 +33,10 @@ jobs:
           New-Item -ItemType Directory -Force electron/bin
           Copy-Item native/windows-audio/build/Release/vibecord-window-audio.exe electron/bin/
       - run: node --test tests/*.test.cjs
-      - if: github.event_name == 'workflow_dispatch'
+      - if: github.event_name != 'pull_request'
         shell: pwsh
         env:
-          MEDIA_ORIGIN: ${{ inputs.origin }}
+          MEDIA_ORIGIN: ${{ inputs.origin || 'https://vibe.musiq.su' }}
         run: |
           choco install nsis --yes --no-progress
           $env:PATH += ";C:\Program Files (x86)\NSIS"
@@ -42,7 +44,7 @@ jobs:
           $archive = "electron-v$version-win32-x64.zip"
           Invoke-WebRequest "https://github.com/electron/electron/releases/download/v$version/$archive" -OutFile $archive
           python packaging/build.py win32 --origin "$env:MEDIA_ORIGIN" --electron-zip $archive
-      - if: github.event_name == 'workflow_dispatch'
+      - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: VibeCord-Windows-x64

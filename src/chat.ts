@@ -1,5 +1,11 @@
-export type Member = {id:string, username:string, nickname:string}
-export type Message = {id:string, client_id:string, author:Member, text:string, mentions:string[], created_at:string}
+export type Reply = {id:string,author:string,text:string}
+export type Draft = {text:string,file?:File,reply?:Reply}
+export type Reaction = {message:string,emoji:string,users:string[]}
+export type Emojis = {standard:string[],custom:Record<string,string>}
+export type Member = {role?:string,id:string, username:string, nickname:string}
+export type Channel = {reaction_version?:number,emoji_count?:number,id:string,peer_id?:string,kind:'voice'|'text'|'dm',name:string,latest:string,unread:number,mentions:number}
+export type Attachment = {id:string,name:string,size:number,type:string,sha256:string}
+export type Message = {reply?:Reply,channel:string,file?:Attachment,id:string, client_id:string, author:Member, text:string, mentions:string[], created_at:string}
 
 export function completion(text:string, caret:number) {
   const match = text.slice(0,caret).match(/(?:^|[^\p{L}\p{N}_@])@([\p{L}\p{N}._-]*)$/u)
@@ -8,9 +14,6 @@ export function completion(text:string, caret:number) {
 }
 export function suggestions(users:Member[], query:string) {
   return users.filter(p => p.username.includes(query) || p.nickname.toLowerCase().includes(query)).slice(0,6)
-}
-export function parts(text:string) {
-  return text.split(/((?<![\p{L}\p{N}_@])@[a-zA-Z0-9._-]{3,}(?![a-zA-Z0-9._-]))/u)
 }
 export function mergeMessages(current:Message[], incoming:Message[]) {
   const byID = new Map(current.map(m => [m.id,m]))

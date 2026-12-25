@@ -46,15 +46,96 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     stop()
     if (listen === true) void connect(generation)
   })
-  ipcMain.handle('chat:history', async (event, direction, cursor) => {
+  function authorize(event, channel='general') {
     if (!trusted(event.senderFrame) || !token()) throw Error('unauthorized')
-    if (!['before','after'].includes(direction) || typeof cursor !== 'string' || !/^([1-9]\d{0,18})?$/.test(cursor)) throw Error('invalid_cursor')
-    return request('/api/v1/chat/messages' + (cursor ? '?' + direction + '=' + cursor : ''), undefined, token(), 'GET')
+    if(typeof channel!=='string'|| !/^[a-zA-Z0-9_-]{1,48}$/.test(channel)) throw Error('invalid_channel')
+  }
+  require('./chat-files.cjs').setupFiles({ipcMain,api,wc,token,trusted},authorize)
+  const videoPreview = require('./video-preview.cjs').createVideoPreview()
+  ipcMain.handle('chat:video-preview', (event, links) => {
+    authorize(event)
+    return videoPreview(links)
   })
-  ipcMain.handle('chat:send', async (event, id, text) => {
-    if (!trusted(event.senderFrame) || !token()) throw Error('unauthorized')
+  ipcMain.handle('chat:open-link', async (event, href) => {
+    authorize(event)
+    if (typeof href !== 'string' || href.length > 8192 || !/^https?:\/\//i.test(href) ||
+        /[\s\\\x00-\x1f\x7f]/.test(href)) throw Error('invalid_link')
+    const url = new URL(href)
+    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) throw Error('invalid_link')
+    await require('electron').shell.openExternal(url.href)
+  })
+  const base='/api/v1/chat/channels'
+  ipcMain.handle('chat:channels',async event=>{
+    authorize(event)
+    return request(base+'?direct=1',undefined,token(),'GET')
+  })
+  ipcMain.handle('chat:direct',async (event,peer)=>{
+    authorize(event)
+    if(typeof peer!=='string'|| !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(peer))throw Error('invalid_peer')
+    return request('/api/v1/chat/direct',{peer_id:peer},token())
+  })
+  ipcMain.handle('chat:create',async (event,kind,name)=>{
+    authorize(event)
+    if (!['text','voice'].includes(kind)||typeof name!=='string'||!name.trim()||[...name].length>48) throw Error('invalid_channel')
+    return request(base,{kind,name},token())
+  })
+  ipcMain.handle('chat:read',async (event,channel,id)=>{
+    authorize(event,channel)
+    if(typeof id!=='string'||!/^[1-9]\d{0,18}$/.test(id)) throw Error('invalid_cursor')
+    return request(base+'/'+channel+'/read',{id},token())
+  })
+  let lastNotice=0
+  ipcMain.handle('chat:notify',async (event,channel,mention)=>{
+    authorize(event,channel)
+    const { Notification,BrowserWindow }=require('electron')
+    if (!Notification.isSupported() || Date.now()-lastNotice<1500) return
+    lastNotice=Date.now()
+    const session=token()
+    const notice=new Notification({title:'VibeCord',body:mention===true?'Вас упомянули в чате':'Новое сообщение в чате',silent:true})
+    notice.on('click',()=>{
+      if(wc.isDestroyed()||!trusted(wc.mainFrame)||session!==token()) return
+      const win=BrowserWindow.fromWebContents(wc)
+      win?.show()
+      win?.focus()
+      wc.send('chat:open',channel)
+    })
+    notice.show()
+  })
+  function messageId(id) {
+    if (typeof id!=='string' || !/^[1-9]\d{0,18}$/.test(id)) throw Error('invalid_cursor')
+    return id
+  }
+  ipcMain.handle('chat:emojis',event=>{
+    authorize(event)
+    return request('/api/v1/chat/emojis',undefined,token(),'GET')
+  })
+  ipcMain.handle('chat:add-emoji',(event,name,image)=>{
+    authorize(event)
+    if(typeof name!=='string'||!/^[a-z0-9_]{2,32}$/.test(name)||typeof image!=='string'||image.length>44000)throw Error('invalid_emoji')
+    return request('/api/v1/chat/emojis',{name,image},token())
+  })
+  ipcMain.handle('chat:reactions',(event,channel,ids)=>{
+    authorize(event,channel)
+    if(!Array.isArray(ids)||!ids.length||ids.length>300)throw Error('invalid_request')
+    return request('/api/v1/chat/reactions/list?channel='+channel,{ids:ids.map(messageId)},token())
+  })
+  ipcMain.handle('chat:react',(event,channel,id,emoji,active)=>{
+    authorize(event,channel)
+    if(typeof emoji!=='string'||!emoji||emoji.length>34||typeof active!=='boolean')throw Error('invalid_emoji')
+    return request('/api/v1/chat/messages/'+messageId(id)+'/reaction?channel='+channel,{emoji,active},token(),'PUT')
+  })
+  ipcMain.handle('chat:history', async (event, direction, cursor,channel='general') => {
+    authorize(event,channel)
+    if (!['before','after'].includes(direction) || typeof cursor !== 'string' || !/^([1-9]\d{0,18})?$/.test(cursor)) throw Error('invalid_cursor')
+    const params=new URLSearchParams()
+    if(cursor) params.set(direction,cursor)
+    if(channel!=='general') params.set('channel',channel)
+    return request('/api/v1/chat/messages'+(params.size?'?'+params:''),undefined,token(),'GET')
+  })
+  ipcMain.handle('chat:send', async (event, id, text,channel='general',reply) => {
+    authorize(event,channel)
     if (typeof text !== 'string' || !text.trim() || [...text].length > 2000 || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw Error('invalid_request')
-    return request('/api/v1/chat/messages', {client_id:id, text}, token())
+    return request('/api/v1/chat/messages'+(channel==='general'?'':'?channel='+channel), {client_id:id, text,...(reply?{reply_to:messageId(reply)}:{})}, token())
   })
   wc.on('destroyed', stop)
   wc.on('render-process-gone', stop)

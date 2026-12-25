@@ -1,7 +1,7 @@
 // Only accept the narrow set of accelerators produced by the settings recorder.
 function validShortcut(key) {
   return typeof key === 'string' && key.length <= 24 &&
-    /^(?:Control\+(?:Alt\+)?|Alt\+)(?:Shift\+)?(?:[A-Z0-9]|F[1-9]|F1[0-2])$/.test(key) &&
+    (/^(?:Insert|F[1-9]|F1[0-2])$/.test(key) || /^(?:Control\+(?:Alt\+)?|Alt\+)(?:Shift\+)?(?:[A-Z0-9]|F[1-9]|F1[0-2]|Insert)$/.test(key)) &&
     !['Alt+F4','Control+W','Control+Q','Control+R','Control+Shift+R','Control+Shift+I'].includes(key)
 }
 
