@@ -98,3 +98,51 @@ test('Alt+2 works even with a silent global registration and handles both delive
   press('Digit3')
   assert.equal(calls,3)
 })
+
+test('single keys work outside editors and only non-printable single keys register globally',async()=>{
+  const vue=require('vue'), local={}, handlers={}, registrations=[]
+  let calls=0
+  runInNewContext(ts.transpile(readFileSync(require.resolve('../src/mic-shortcut.ts'),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),{
+    exports:local,require:()=>({...vue,onBeforeUnmount(){}}),
+    localStorage:{getItem(){return null},setItem(){}},
+    window:{addEventListener(k,v){handlers[k]=v},mediaSpike:{
+      bindMicShortcut:async key=>{registrations.push(key);return validShortcut(key)},
+      onMicShortcut(fn){handlers.system=fn}
+    }}
+  })
+  const joined=vue.ref(true), s=local.useMicShortcut(joined,()=>calls++)
+  function press(code,editor=false,repeat=false){
+    let stopped=false
+    handlers.keydown({code,repeat,getModifierState:()=>false,preventDefault(){stopped=true},stopPropagation(){},
+      target:{closest:q=>editor&&q.includes('textarea')}})
+    return stopped
+  }
+  s.background.value=true
+  s.recording.value=true
+  press('KeyM')
+  await vue.nextTick()
+  assert.equal(s.key.value,'M')
+  assert.equal(registrations.at(-1),'')
+  assert.equal(press('KeyM',true),false)
+  handlers.system('M')
+  assert.equal(calls,0)
+  press('KeyM')
+  press('KeyM',false,true)
+  assert.equal(calls,1)
+  for(const key of ['F1','F8','F12','Insert']){
+    assert.ok(validShortcut(key))
+    s.recording.value=true
+    press(key)
+    await vue.nextTick()
+    assert.equal(registrations.at(-1),key)
+    handlers.system(key)
+    press(key,true)
+  }
+  assert.equal(calls,5)
+  joined.value=false
+  await vue.nextTick()
+  assert.equal(registrations.at(-1),'')
+  handlers.system('Insert')
+  assert.equal(calls,5)
+})

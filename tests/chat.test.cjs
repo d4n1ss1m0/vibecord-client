@@ -101,3 +101,74 @@ test('external links require a trusted frame and only allow web protocols', asyn
     await assert.rejects(open({senderFrame:1},url),/invalid_link/)
   }
 })
+test('server emoji preserve markdown code, unknown names and explicit links',()=>{
+  const parts=api.formatChat('**:cat_1:** :ghost: `:cat_1:` https://example.org/:cat_1:',{cat_1:'data'})
+  assert.equal(parts.filter(p=>p.kind==='emoji').length,1)
+  assert.equal(parts[0].text,':cat_1:')
+  assert.equal(parts.at(-1).kind,'text')
+  assert.ok(parts.some(p=>p.kind==='code'&&p.text===':cat_1:'))
+  assert.ok(parts.some(p=>p.kind==='text'&&p.text===':ghost:'))
+  const post={author:{id:'a'},created_at:'2026-12-24T11:00:00'}
+  assert.equal(api.continued(post,{...post,reply:{id:'1'}}),false)
+})
+test('chat IPC sends scoped replies and explicit reactions and rejects malformed IDs',async()=>{
+  const handlers={}, calls=[], event={senderFrame:1}
+  setupChat({ipcMain:{handle:(k,v)=>handlers[k]=v,on(){}},wc:{on(){}},trusted:f=>f===1,token:()=>'test',request:(...args)=>calls.push(args)})
+  await handlers['chat:send'](event,'c5cd40ea-4697-4019-a1bf-da81aa09aba3','hello','ch_abc','9007199254740993')
+  assert.equal(calls[0][1].reply_to,'9007199254740993')
+  await handlers['chat:react'](event,'ch_abc','42','🔥',false)
+  assert.deepEqual(calls[1],['/api/v1/chat/messages/42/reaction?channel=ch_abc',{emoji:'🔥',active:false},'test','PUT'])
+  assert.throws(()=>handlers['chat:react'](event,'general','../42','🔥',true),/invalid_cursor/)
+  assert.throws(()=>handlers['chat:add-emoji']({},'cat','abc'),/unauthorized/)
+})
+
+test('DM IPC validates peer and frame, and retains private channel on send', async()=>{
+  const handlers={}, calls=[], event={senderFrame:1}, peer='c5cd40ea-4697-4019-a1bf-da81aa09aba3'
+  setupChat({ipcMain:{handle:(k,v)=>handlers[k]=v,on(){}},wc:{on(){}},trusted:f=>f===1,token:()=>'test',request:(...args)=>calls.push(args)})
+  await assert.rejects(handlers['chat:direct']({},peer),/unauthorized/)
+  await assert.rejects(handlers['chat:direct'](event,'../general'),/invalid_peer/)
+  await handlers['chat:direct'](event,peer)
+  await handlers['chat:channels'](event)
+  await handlers['chat:send'](event,peer,'private','dm_abc')
+  assert.deepEqual(calls[0],['/api/v1/chat/direct',{peer_id:peer},'test'])
+  assert.equal(calls[1][0],'/api/v1/chat/channels?direct=1')
+  assert.equal(calls[2][0],'/api/v1/chat/messages?channel=dm_abc')
+})
+
+test('direct chats retain unread counts during DND and are isolated across logins', async()=>{
+  const vue=require('vue')
+  const state={}, window={addEventListener(){},removeEventListener(){}}
+  let quiet=true, notices=0, sync, latest='0'
+  const peer='peer', id='dm_test'
+  window.mediaSpike={chat:{
+    direct:async()=>({id}),subscribe:fn=>{sync=fn;return ()=>{}},onOpen:()=>()=>{},
+    channels:async()=>({channels:[{id:'general',kind:'text',latest:'0'},{id,kind:'dm',peer_id:peer,latest,unread:Number(latest)}]}),
+    notify:async()=>{notices++}
+  }}
+  runInNewContext(ts.transpile(readFileSync(require.resolve('../src/channels.ts'),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),
+    {exports:state,require,window,document:{hasFocus:()=>false},localStorage:{getItem:()=>null},setInterval:()=>1,clearInterval(){}})
+  const account=vue.ref(null), visible=vue.ref(false)
+  const chats=state.useChannels(account,visible,()=>notices++,()=>quiet)
+  account.value={id:'me'}
+  await vue.nextTick()
+  await sync()
+  await chats.openDirect(peer)
+  assert.equal(chats.activeChat.value.id,id)
+  assert.equal(chats.textChannels.value.length,1)
+  latest='1'
+  await sync()
+  assert.equal(notices,0)
+  assert.equal(chats.directChannels.value[0].unread,1)
+  quiet=false
+  latest='2'
+  await sync()
+  assert.equal(notices,2)
+  chats.drafts.value.set(id,{text:'private'})
+  const old=chats.drafts.value
+  account.value=null
+  await vue.nextTick()
+  old.set('general',{text:'late unmount'})
+  assert.equal(chats.drafts.value.size,0)
+  assert.equal(chats.directChannels.value.length,0)
+})

@@ -1,9 +1,9 @@
-import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 
 export const defaultKey = 'Control+Shift+M'
 export function accelerator(event: KeyboardEvent) {
-  if (event.metaKey || !(event.ctrlKey || event.altKey) || event.getModifierState('AltGraph')) return ''
-  const key = /^(?:Key[A-Z]|(?:Digit|Numpad)[0-9]|F[1-9]|F1[0-2])$/.test(event.code)
+  if (event.metaKey || event.isComposing || (event.shiftKey && !(event.ctrlKey || event.altKey)) || event.getModifierState('AltGraph')) return ''
+  const key = /^(?:Key[A-Z]|(?:Digit|Numpad)[0-9]|F[1-9]|F1[0-2]|Insert)$/.test(event.code)
     ? event.code.replace(/^(Key|Digit|Numpad)/, '') : ''
   if (!key) return ''
   const value = [event.ctrlKey && 'Control', event.altKey && 'Alt', event.shiftKey && 'Shift', key].filter(Boolean).join('+')
@@ -13,6 +13,7 @@ export function accelerator(event: KeyboardEvent) {
 export function useMicShortcut(joined: Ref<boolean>, toggle: () => void) {
   const key = ref(localStorage.getItem('vibecord.micKey') ?? defaultKey)
   const background = ref(localStorage.getItem('vibecord.backgroundKey') === 'true')
+  const globalAllowed = computed(() => !!key.value && !/^[A-Z0-9]$/.test(key.value))
   const registered = ref(false)
   const recording = ref(false)
   const hint = ref('')
@@ -43,7 +44,7 @@ export function useMicShortcut(joined: Ref<boolean>, toggle: () => void) {
     registered.value = false
     let current = true
     cleanup(() => { current = false })
-    const requested = joined.value && background.value && !recording.value ? key.value : ''
+    const requested = joined.value && background.value && globalAllowed.value && !recording.value ? key.value : ''
     const result = await window.mediaSpike.bindMicShortcut(requested).catch(() => false)
     if (current) registered.value = result
   }, { immediate: true })
@@ -56,15 +57,18 @@ export function useMicShortcut(joined: Ref<boolean>, toggle: () => void) {
       if (event.code === 'Escape') { finish(); return }
       const next = accelerator(event)
       if (next) finish(next)
-      else hint.value = 'Используйте Ctrl или Alt с буквой, цифрой или F1–F12. Можно добавить Shift.'
+      else hint.value = 'Нажмите букву, цифру, F1–F12 или Insert. Можно добавить Ctrl или Alt, в том числе с Shift.'
       return
     }
     if (!key.value || accelerator(event) !== key.value) return
+    const target = event.target as HTMLElement | null
+    if (!globalAllowed.value && (target?.isContentEditable || target?.closest?.('input, textarea, select, [role="textbox"]'))) return
+    if (!joined.value && !target?.closest?.('.recorder')) return
     event.preventDefault()
     if (!event.repeat) activate('window')
   }
   const unsubscribe = window.mediaSpike.onMicShortcut(value => {
-    if (background.value && joined.value && !recording.value && value === key.value) activate('system')
+    if (globalAllowed.value && background.value && joined.value && !recording.value && value === key.value) activate('system')
   })
   const cancel = () => { if (recording.value) finish() }
   window.addEventListener('keydown', keydown, true)
@@ -75,5 +79,5 @@ export function useMicShortcut(joined: Ref<boolean>, toggle: () => void) {
     unsubscribe()
     void window.mediaSpike.bindMicShortcut('').catch(() => {})
   })
-  return { key, background, registered, recording, hint, finish, detected }
+  return { key, background, globalAllowed, registered, keydown, recording, hint, finish, detected }
 }

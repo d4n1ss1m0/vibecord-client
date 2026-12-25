@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { completion, mergeMessages, suggestions, type Channel, type Member, type Message } from './chat'
+import { completion, mergeMessages, suggestions, type Draft, type Reaction, type Emojis, type Reply, type Channel, type Member, type Message } from './chat'
+import EmojiPicker from './EmojiPicker.vue'
+import AvatarFace from './AvatarFace.vue'
 import ChatText from './ChatText.vue'
 import { continued } from './chatFormat'
 import ChatFile from './ChatFile.vue'
 import VoiceIcon from './VoiceIcon.vue'
 
-const props = defineProps<{ user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,{text:string,file?:File}> }>()
+const props = defineProps<{ user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,Draft> }>()
 const emit = defineEmits<{ changed:[] }>()
+const authorName=(m:Message)=>props.members.find(p=>p.id===m.author.id)?.nickname ?? m.author.nickname
 const recent = ref<Message[]>([])
 const archive = ref<Message[] | null>(null)
 const messages = computed(() => archive.value ?? recent.value)
@@ -46,14 +49,103 @@ const failure = ref('')
 const sendError = ref('')
 let lastRead='', reading=false
 let cursor = '', disposed = false, running = false, again = false
-let pending: {id:string,text:string,file?:File} | undefined
+let pending: {id:string,text:string,file?:File,reply?:string} | undefined
 let unsubscribe: (()=>void) | undefined
 let timer: ReturnType<typeof setInterval>
 const atBottom = ref(true)
 const mentioning = computed(() => dismissed.value ? undefined : completion(draft.value, caret.value))
-const matches = computed(() => mentioning.value ? suggestions(props.members,mentioning.value.query) : [])
+const matches = computed(() => mentioning.value ? suggestions(props.channel.kind==='dm'?props.members.filter(p=>p.id===props.channel.peer_id||p.id===props.user.id):props.members,mentioning.value.query) : [])
 const clock = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit'})
 const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'})
+const reply=ref<Reply|undefined>(saved?.reply)
+const emojiPanel=ref<InstanceType<typeof EmojiPicker>>()
+const catalog=ref<Emojis>({standard:'😀 😂 🤣 😊 😍 😎 😭 🤔 😡 😅 😴 🤡 💀 👀 👍 👎 👏 🙏 ❤️ 🔥 🎉 🚀 💯 ✅ ❌'.split(' '),custom:{}})
+const reactions=ref<Record<string,Reaction[]>>({})
+const interactionError=ref('')
+const highlight=ref('')
+let flash:ReturnType<typeof setTimeout>
+let reactionRun=0,emojiRun=0
+let retryEmoji=false,retryReactions=false
+const reactionError='Не удалось обновить реакции.'
+function interactionsAvailable(){
+  if(props.channel.reaction_version!==undefined)return true
+  interactionError.value='Для ответов и реакций обновите сервер до версии 0.10.0.'
+  return false
+}
+async function syncEmoji(){
+  const run=++emojiRun
+  try{
+    const data=await window.mediaSpike.chat.emojis()
+    if(!disposed && run===emojiRun){catalog.value=data;retryEmoji=false}
+  }catch{ if(run===emojiRun)retryEmoji=true }
+}
+async function syncReactions(){
+  const run=++reactionRun
+  if(disposed||!messages.value.length||!props.visible||props.channel.reaction_version===undefined)return
+  try{
+    const result=await window.mediaSpike.chat.reactions(channel,messages.value.map(m=>m.id))
+    if(disposed||run!==reactionRun)return
+    const grouped:Record<string,Reaction[]>={}
+    for(const r of result.reactions)(grouped[r.message]??=[]).push(r)
+    retryReactions=false
+    if(interactionError.value===reactionError)interactionError.value=''
+    reactions.value=grouped
+    await nextTick()
+    followImage()
+  }catch{if(run===reactionRun){retryReactions=true;interactionError.value=reactionError}}
+}
+const changing=ref(false)
+async function react(id:string,emoji:string){
+  if(changing.value||!interactionsAvailable())return
+  changing.value=true
+  interactionError.value=''
+  const mine=reactions.value[id]?.find(r=>r.emoji===emoji)?.users.includes(props.user.id)
+  try{
+    await window.mediaSpike.chat.react(channel,id,emoji,!mine)
+    await syncReactions()
+  }catch(e){interactionError.value=errorText(e)}
+  finally{changing.value=false}
+}
+async function pickEmoji(value:string,id:string){
+  if(id)return react(id,value)
+  const el=input.value
+  if(!el)return
+  const start=el.selectionStart
+  draft.value=draft.value.slice(0,start)+value+draft.value.slice(el.selectionEnd)
+  await nextTick()
+  el.focus()
+  el.setSelectionRange(start+value.length,start+value.length)
+  updateCaret()
+}
+function answer(m:Message){
+  if(sending.value||!interactionsAvailable())return
+  reply.value={id:m.id,author:authorName(m),text:(m.text==='📎'&&m.file?m.file.name:m.text).slice(0,160)}
+  input.value?.focus()
+  void nextTick(followImage)
+}
+async function jump(id:string){
+  if(paging.value)return
+  paging.value=true
+  try{
+    if(!messages.value.some(m=>m.id===id)){
+      const page=await window.mediaSpike.chat.history('before',String(BigInt(id)+1n),channel)
+      if(disposed)return
+      if(!page.messages.some(m=>m.id===id))throw Error()
+      atBottom.value=false
+      archive.value=page.messages
+      olderAvailable.value=page.more
+      await nextTick()
+    }
+    list.value?.querySelector('[data-message="'+id+'"]')?.scrollIntoView({block:'center'})
+    highlight.value=id
+    clearTimeout(flash)
+    flash=setTimeout(()=>highlight.value='',1800)
+  }catch{interactionError.value='Не удалось открыть исходное сообщение.'}
+  finally{paging.value=false}
+}
+watch(()=>props.channel.emoji_count,()=>{if(props.channel.emoji_count!==undefined)void syncEmoji()},{immediate:true})
+watch([()=>props.channel.reaction_version,()=>props.visible,()=>messages.value.map(m=>m.id).join(',')],()=>void syncReactions())
+
 async function mark() {
   if(disposed||reading||!props.visible||!document.hasFocus()||!atBottom.value||!cursor||lastRead===cursor)return
   const id=cursor
@@ -170,19 +262,20 @@ async function send() {
   const text = draft.value.trim()
   if ((!text && !file.value) || sending.value || [...text].length > 2000) return
   const item=file.value
-  if (pending?.text !== text || pending.file!==item) pending = { id:crypto.randomUUID(), text, file:item }
+  if (pending?.text !== text || pending.file!==item || pending.reply!==reply.value?.id) pending = { id:crypto.randomUUID(), text, file:item,reply:reply.value?.id }
   progress.value=0
   sending.value = true
   sendError.value = ''
   try {
     const id=pending.id
-    const m = item ? await window.mediaSpike.chat.upload(channel,id,text,item.name,new Uint8Array(await item.arrayBuffer()))
-                   : await window.mediaSpike.chat.send(id,text,channel)
+    const m = item ? await window.mediaSpike.chat.upload(channel,id,text,item.name,new Uint8Array(await item.arrayBuffer()),pending.reply)
+                   : await window.mediaSpike.chat.send(id,text,channel,pending.reply)
     if (disposed) {
       const old=props.drafts.get(channel)
-      if(old?.text.trim()===text&&old.file===item)props.drafts.delete(channel)
+      if(old?.text.trim()===text&&old.file===item&&old.reply?.id===pending.reply)props.drafts.delete(channel)
       return
     }
+    reply.value=undefined
     file.value=undefined
     emit('changed')
     recent.value = mergeMessages(recent.value,[m]).slice(-300)
@@ -222,11 +315,12 @@ function keydown(e:KeyboardEvent) {
     if (e.key === 'Escape') dismissed.value = true
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') choice.value = (choice.value + (e.key === 'ArrowDown' ? 1 : n-1)) % n
     else void mention(matches.value[choice.value] ?? matches.value[0])
-  } else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
+  } else if(e.key==='Escape' && !sending.value)reply.value=undefined
+  else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
 }
 function focus() { mark(); void refresh() }
 watch(() => props.visible, async open => {
-  if (!open) return
+  if (!open) { emojiPanel.value?.close(); return }
   await nextTick()
   if (atBottom.value) bottom()
   input.value?.focus()
@@ -237,11 +331,16 @@ onMounted(() => {
   unsubscribe = window.mediaSpike.chat.onProgress((id,n)=>{if(id===pending?.id)progress.value=n})
   if(props.visible)input.value?.focus()
   window.addEventListener('focus',focus)
-  timer = setInterval(refresh,15000)
+  timer = setInterval(()=>{
+    void refresh()
+    if(retryEmoji)void syncEmoji()
+    if(retryReactions)void syncReactions()
+  },15000)
   void refresh()
 })
 onBeforeUnmount(() => {
-  if(draft.value||file.value)props.drafts.set(channel,{text:draft.value,file:file.value})
+  clearTimeout(flash)
+  if(draft.value||file.value||reply.value)props.drafts.set(channel,{text:draft.value,file:file.value,reply:reply.value})
   else props.drafts.delete(channel)
   disposed = true
   clearInterval(timer)
@@ -255,18 +354,33 @@ onBeforeUnmount(() => {
     <div ref="list" class="chat-history" role="log" @scroll="scroll">
       <button v-if="archive ? olderAvailable : more" class="chat-earlier" :disabled="paging" @click="older">{{ paging ? 'Загрузка…' : 'Показать предыдущие сообщения' }}</button>
       <div v-else-if="!failure" class="chat-start">
-        <b>#</b><h2># {{ props.channel.name }}</h2><p>{{ loading ? 'Загружаем сообщения…' : 'Здесь все участники. Напишите @, чтобы позвать кого-нибудь.' }}</p>
+        <template v-if="props.channel.kind==='dm'"><b>@</b><h2>{{ props.channel.name }}</h2><p>Личная переписка. Только вы и ваш собеседник.</p></template>
+        <template v-else><b>#</b><h2># {{ props.channel.name }}</h2><p>{{ loading ? 'Загружаем сообщения…' : 'Здесь все участники. Напишите @, чтобы позвать кого-нибудь.' }}</p></template>
       </div>
       <template v-for="(m,i) in messages" :key="m.id">
         <div v-if="!i || date.format(new Date(m.created_at)) !== date.format(new Date(messages[i-1].created_at))" class="chat-day">{{ date.format(new Date(m.created_at)) }}</div>
-        <article :class="{ pinged:m.mentions.includes(user.id), continued:grouped[i] }" :aria-label="m.author.nickname + ', ' + clock.format(new Date(m.created_at))">
+        <article :data-message="m.id" :class="{ highlighted:highlight===m.id, pinged:m.mentions.includes(user.id), continued:grouped[i] }" :aria-label="authorName(m) + ', ' + clock.format(new Date(m.created_at))">
+          <div class="message-actions">
+            <button title="Добавить реакцию" aria-label="Добавить реакцию" @click="emojiPanel?.open($event,m.id)"><VoiceIcon name="smile"/></button>
+            <button title="Ответить" aria-label="Ответить" :disabled="sending" @click="answer(m)"><VoiceIcon name="reply"/></button>
+          </div>
+          <button v-if="m.reply" class="reply-link" title="Перейти к сообщению" @click="jump(m.reply.id)">
+            <VoiceIcon name="reply"/><b>{{m.reply.author}}</b><span>{{m.reply.text}}</span>
+          </button>
           <time v-if="grouped[i]" class="compact-time" :datetime="m.created_at">{{ clock.format(new Date(m.created_at)) }}</time>
-          <button v-else class="avatar" :class="m.author.id === user.id ? 'self-avatar' : 'remote-avatar'" :title="'Упомянуть @'+m.author.username" @click="mention(m.author)">{{ m.author.nickname[0].toUpperCase() }}</button>
-          <div><template v-if="!grouped[i]"><button class="chat-author" :title="'@'+m.author.username" @click="mention(m.author)">{{ m.author.nickname }}</button>
+          <button v-else class="avatar" :class="m.author.id === user.id ? 'self-avatar' : 'remote-avatar'" :title="'Упомянуть @'+m.author.username" @click="mention(m.author)"><AvatarFace :id="m.author.id" :name="authorName(m)"/></button>
+          <div><template v-if="!grouped[i]"><button class="chat-author" :title="'@'+m.author.username" @click="mention(m.author)">{{ authorName(m) }}</button>
             <time :datetime="m.created_at">{{ clock.format(new Date(m.created_at)) }}</time>
             </template>
-            <ChatText v-if="!m.file || m.text!=='📎'" :text="m.text" @resize="followImage"/>
+            <ChatText v-if="!m.file || m.text!=='📎'" :text="m.text" :custom="catalog.custom" @resize="followImage"/>
             <ChatFile v-if="m.file" :file="m.file" @resize="followImage"/>
+            <div v-if="reactions[m.id]?.length" class="reaction-list">
+              <button v-for="r in reactions[m.id]" :key="r.emoji" :aria-pressed="r.users.includes(user.id)" :disabled="changing"
+                :title="r.users.map(id=>members.find(p=>p.id===id)?.nickname ?? 'Участник').join(', ')" @click="react(m.id,r.emoji)">
+                <img v-if="r.emoji.startsWith(':') && catalog.custom[r.emoji.slice(1,-1)]" :src="'data:image/png;base64,'+catalog.custom[r.emoji.slice(1,-1)]" :alt="r.emoji">
+                <span v-else>{{r.emoji}}</span>{{r.users.length}}
+              </button>
+            </div>
           </div>
         </article>
       </template>
@@ -277,6 +391,12 @@ onBeforeUnmount(() => {
       <progress v-if="sending" max="100" :value="progress"></progress>
       <button v-else title="Убрать файл" @click="file=undefined">×</button>
     </div>
+    <EmojiPicker ref="emojiPanel" :catalog="catalog" :admin="user.role==='admin' && props.channel.emoji_count!==undefined" @pick="pickEmoji" @added="syncEmoji(); emit('changed')"/>
+    <div v-if="interactionError" role="alert" class="chat-alert">{{interactionError}} <button @click="interactionError=''">Закрыть</button></div>
+    <div v-if="reply" class="reply-bar">
+      <VoiceIcon name="reply"/><b>Ответ для {{reply.author}}</b><span>{{reply.text}}</span>
+      <button title="Отменить ответ" :disabled="sending" @click="reply=undefined">×</button>
+    </div>
     <div class="composer">
       <input ref="picker" hidden type="file" @change="attach(picker?.files?.[0]); if(picker) picker.value=''">
       <button class="attach-button" title="Прикрепить файл" :disabled="sending" @click="picker?.click()">+</button>
@@ -285,7 +405,8 @@ onBeforeUnmount(() => {
           <strong>{{ person.nickname }}</strong> @{{ person.username }}
         </button>
       </div>
-      <textarea ref="input" v-model="draft" rows="2" :placeholder="'Написать в #'+props.channel.name" @paste="paste" aria-label="Сообщение" @input="updateCaret" @click="updateCaret" @keyup.left="updateCaret" @keyup.right="updateCaret" @keydown="keydown"/>
+      <textarea ref="input" v-model="draft" rows="2" :placeholder="(props.channel.kind==='dm'?'Написать лично · ':'Написать в #')+props.channel.name" @paste="paste" aria-label="Сообщение" @input="updateCaret" @click="updateCaret" @keyup.left="updateCaret" @keyup.right="updateCaret" @keydown="keydown"/>
+      <button class="emoji-trigger" title="Эмодзи" aria-label="Эмодзи" @click="emojiPanel?.open($event)"><VoiceIcon name="smile"/></button>
       <button class="chat-send" :disabled="sending || (!draft.trim() && !file) || [...draft.trim()].length>2000" title="Отправить (Enter)" @click="send"><VoiceIcon name="send"/></button>
     </div>
     <small v-if="sendError || draft.length>1800" class="chat-limit">{{ sendError || [...draft.trim()].length + ' / 2000' }}</small>

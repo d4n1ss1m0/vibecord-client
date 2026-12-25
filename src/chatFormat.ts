@@ -1,14 +1,14 @@
 import type { Message } from './chat'
 
 export function continued(previous: Message | undefined, current: Message) {
-  if (!previous || previous.author.id !== current.author.id || previous.channel !== current.channel) return false
+  if (current.reply || !previous || previous.author.id !== current.author.id || previous.channel !== current.channel) return false
   const a = new Date(previous.created_at), b = new Date(current.created_at)
   const gap = b.getTime() - a.getTime()
   return gap >= 0 && gap <= 300000 && a.toDateString() === b.toDateString()
 }
 
 type Span = {
-  kind: 'text' | 'mention' | 'code' | 'pre' | 'link'
+  kind: 'emoji' | 'text' | 'mention' | 'code' | 'pre' | 'link'
   text: string
   href?: string
   preview?: boolean
@@ -33,10 +33,10 @@ function trimEnd(value: string) {
 }
 
 // Emit a small set of text spans. Message content never becomes HTML or a tag name.
-export function formatChat(source: string): Span[] {
+export function formatChat(source: string, custom:Record<string,string> = {}): Span[] {
   const result: Span[] = []
   function parse(text: string, style = '', depth = 0) {
-    const pattern = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s<>]+?)\)|(?<![\p{L}\p{N}_@])(?:https?:\/\/|www\.)[^\s<>"'`]+|(?<![\p{L}\p{N}_@])@[a-z0-9._-]{3,}(?![a-z0-9._-])|(\*\*|~~|__|\*|_)(?=\S)([^\n]+?)(?<!\s)\5/giu
+    const pattern = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s<>]+?)\)|(?<![\p{L}\p{N}_@])(?:https?:\/\/|www\.)[^\s<>"'`]+|(?<![\p{L}\p{N}_@])@[a-z0-9._-]{3,}(?![a-z0-9._-])|:[a-z0-9_]{2,32}:|(\*\*|~~|__|\*|_)(?=\S)([^\n]+?)(?<!\s)\5/giu
     let pos = 0
     const plain = (value: string) => { if (value) result.push({ kind:'text', text:value, style }) }
     for (const match of text.matchAll(pattern)) {
@@ -45,6 +45,10 @@ export function formatChat(source: string): Span[] {
       pos = match.index! + raw.length
       if (block !== undefined || code !== undefined) {
         result.push({kind:block !== undefined ? 'pre' : 'code', text:block ?? code})
+      } else if (raw.startsWith(':')) {
+        const name = raw.slice(1,-1)
+        if(Object.hasOwn(custom,name)) result.push({kind:'emoji',text:raw})
+        else plain(raw)
       } else if (marker) {
         const name = marker === '**' ? 'bold' : marker === '~~' ? 'strike' : marker === '__' ? 'underline' : 'italic'
         if (depth >= 3 || (marker.startsWith('_') && /[\p{L}\p{N}]/u.test(text[match.index! - 1] ?? ''))) plain(raw)

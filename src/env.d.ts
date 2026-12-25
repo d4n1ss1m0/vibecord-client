@@ -3,7 +3,13 @@ interface Window {
     bindMicShortcut(key: string): Promise<boolean>
     onMicShortcut(callback: (key: string) => void): () => void
     chat: {
+      videoPreview(links:string[]):Promise<{service:string,title:string,author:string,image:string,href:string}|null>
       openLink(href:string):Promise<void>
+      emojis():Promise<import('./chat').Emojis>
+      addEmoji(name:string,image:string):Promise<void>
+      react(channel:string,id:string,emoji:string,active:boolean):Promise<void>
+      reactions(channel:string,ids:string[]):Promise<{reactions:import('./chat').Reaction[]}>
+      direct(peer:string):Promise<{id:string}>
       channels():Promise<{channels:import('./chat').Channel[]}>
       create(kind:'voice'|'text',name:string):Promise<import('./chat').Channel>
       read(channel:string,id:string):Promise<void>
@@ -12,9 +18,9 @@ interface Window {
       onProgress(cb:(id:string,value:number)=>void):()=>void
       file(id:string,save:null):Promise<Uint8Array<ArrayBuffer>>
       file(id:string,save:string):Promise<void>
-      upload(channel:string,id:string,text:string,name:string,bytes:Uint8Array):Promise<import('./chat').Message>
+      upload(channel:string,id:string,text:string,name:string,bytes:Uint8Array,reply?:string):Promise<import('./chat').Message>
       history(direction:'before'|'after', cursor:string,channel:string): Promise<{messages:import('./chat').Message[], more:boolean}>
-      send(id:string,text:string,channel:string): Promise<import('./chat').Message>
+      send(id:string,text:string,channel:string,reply?:string): Promise<import('./chat').Message>
       subscribe(callback:()=>void): ()=>void
     }
     auth: {
@@ -24,9 +30,14 @@ interface Window {
       logout(): Promise<void>
       invite(): Promise<{invite_code:string}>
     }
+    profile: {
+      get(id:string):Promise<import('./profiles').Profile>
+      save(input:import('./profiles').ProfileEdit):Promise<import('./profiles').Profile>
+    }
     presence: {
+      status(mode:import('./status').Mode):Promise<void>
       heartbeat(input: {room:string, sharing:boolean, watching:string[], microphone_muted:boolean, deafened:boolean}): Promise<void>
-      list(): Promise<{users:Array<{id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[],microphone_muted?:boolean,deafened?:boolean}>}>
+      list(): Promise<{users:import('./profiles').Presence[]}>
     }
     token(room: string): Promise<{url: string, token: string}>
     portal: boolean

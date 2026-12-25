@@ -1,26 +1,50 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import type { Channel, Member } from './chat'
+import type { Channel, Member, Draft } from './chat'
 
 const api = window.mediaSpike.chat
-export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>void) {
+export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>void,quiet:()=>boolean) {
   const general:Channel={id:'general',name:'общий',kind:'text',latest:'0',unread:0,mentions:0}
   const defaults:Channel[]=[general,...[['lounge','Общий голос'],['games','Игры']].map(([id,name])=>({...general,id,name,kind:'voice' as const}))]
   const channels=ref(defaults)
   const textChannels=computed(()=>channels.value.filter(c=>c.kind==='text'))
+  const directChannels=computed(()=>channels.value.filter(c=>c.kind==='dm').sort((a,b)=>b.latest.length-a.latest.length||b.latest.localeCompare(a.latest)))
   const availableScreens=computed(()=>channels.value.filter(c=>c.kind==='voice'))
   const selected=ref('general')
-  const activeChat=computed(()=>textChannels.value.find(c=>c.id===selected.value)??general)
+  const activeChat=computed(()=>channels.value.find(c=>c.kind!=='voice'&&c.id===selected.value)??general)
   const notifications=ref(localStorage.getItem('vibecord.notifications')!=='false')
   watch(notifications,value=>localStorage.setItem('vibecord.notifications',String(value)))
   const channelError=ref('')
-  const drafts=new Map<string,{text:string,file?:File}>()
+  const drafts=ref(new Map<string,Draft>())
   function openChannel(id:string){
+    if(!channels.value.some(c=>c.id===id&&c.kind!=='voice'))return
+    opening++
     selected.value=id
     open.value=true
   }
   let refresh=()=>{}
+  const directError=ref('')
+  let opening=0
+  async function openDirect(peer:string){
+    const run=++opening
+    directError.value=''
+    const existing=directChannels.value.find(c=>c.peer_id===peer)
+    if(existing){openChannel(existing.id);return}
+    try{
+      const {id}=await api.direct(peer)
+      if(run!==opening)return
+      const {channels:next}=await api.channels()
+      if(run!==opening)return
+      const dm=next.find(c=>c.kind==='dm'&&c.id===id&&c.peer_id===peer)
+      if(!dm)throw Error('invalid_conversation')
+      if(!channels.value.some(c=>c.id===id))channels.value=[...channels.value,dm]
+      openChannel(id)
+      refresh()
+    }catch{if(run===opening)directError.value='Не удалось открыть диалог. Проверьте подключение и версию сервера.'}
+  }
   watch(user,(account,_,cleanup)=>{
-    drafts.clear()
+    opening++
+    directError.value=''
+    drafts.value=new Map()
     selected.value='general'
     channels.value=defaults
     channelError.value=''
@@ -36,8 +60,11 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
           again=false
           const {channels:next}=await api.channels()
           if(disposed)return
+          // A list request started before opening a DM must never redirect its composer to general.
+          const current=activeChat.value
+          if(current.kind==='dm'&&!next.some(c=>c.id===current.id))next.push(current)
           for(const c of next){
-            if(initial||c.kind!=='text'||!c.unread)continue
+            if(initial||quiet()||c.kind==='voice'||!c.unread)continue
             const prev=channels.value.find(old=>old.id===c.id)
             if(c.latest===prev?.latest||c.unread<=(prev?.unread??0))continue
             const ping=c.mentions>(prev?.mentions??0)
@@ -68,8 +95,8 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
   })
   const createDialog=ref<HTMLDialogElement>()
   const channelName=ref(''),createError=ref(''),creating=ref(false)
-  const kind=ref<Channel['kind']>('text')
-  function newChannel(type:Channel['kind']){
+  const kind=ref<'text'|'voice'>('text')
+  function newChannel(type:'text'|'voice'){
     kind.value=type
     channelName.value=createError.value=''
     createDialog.value?.showModal()
@@ -89,6 +116,6 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
       createError.value=String(e).includes('409')?'Имя занято или достигнут лимит каналов.':'Не удалось создать канал. Проверьте права и подключение.'
     }finally{creating.value=false}
   }
-  return {textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
+  return {directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
     createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels:()=>refresh()}
 }

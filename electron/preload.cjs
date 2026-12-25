@@ -4,7 +4,8 @@ function listenerFor(name,callback) {
   ipcRenderer.on(name,listener)
   return ()=>ipcRenderer.removeListener(name,listener)
 }
-contextBridge.exposeInMainWorld('mediaSpike', {
+// Blank PiP windows inherit the opener's web preferences. Keep the bridge on the app page.
+if (location.protocol === 'file:') contextBridge.exposeInMainWorld('mediaSpike', {
   bindMicShortcut: key => ipcRenderer.invoke('voice:shortcut', key),
   onMicShortcut: callback => {
     const listener = (_event, key) => callback(key)
@@ -12,7 +13,13 @@ contextBridge.exposeInMainWorld('mediaSpike', {
     return () => ipcRenderer.removeListener('voice:toggle-mic', listener)
   },
   chat: {
+    videoPreview: links=>ipcRenderer.invoke('chat:video-preview',links),
     openLink: href=>ipcRenderer.invoke('chat:open-link',href),
+    emojis: ()=>ipcRenderer.invoke('chat:emojis'),
+    addEmoji: (name,image)=>ipcRenderer.invoke('chat:add-emoji',name,image),
+    react: (channel,id,emoji,active)=>ipcRenderer.invoke('chat:react',channel,id,emoji,active),
+    reactions: (channel,ids)=>ipcRenderer.invoke('chat:reactions',channel,ids),
+    direct: peer=>ipcRenderer.invoke('chat:direct',peer),
     channels: ()=>ipcRenderer.invoke('chat:channels'),
     create: (kind,name)=>ipcRenderer.invoke('chat:create',kind,name),
     read: (channel,id)=>ipcRenderer.invoke('chat:read',channel,id),
@@ -20,9 +27,9 @@ contextBridge.exposeInMainWorld('mediaSpike', {
     onOpen: cb=>listenerFor('chat:open',cb),
     onProgress: cb=>listenerFor('chat:progress',cb),
     file: (id,save)=>ipcRenderer.invoke('chat:file',id,save),
-    upload: (channel,id,text,name,bytes)=>ipcRenderer.invoke('chat:upload',channel,id,text,name,bytes),
+    upload: (channel,id,text,name,bytes,reply)=>ipcRenderer.invoke('chat:upload',channel,id,text,name,bytes,reply),
     history: (direction,cursor,channel)=>ipcRenderer.invoke('chat:history',direction,cursor,channel),
-    send: (id,text,channel)=>ipcRenderer.invoke('chat:send',id,text,channel),
+    send: (id,text,channel,reply)=>ipcRenderer.invoke('chat:send',id,text,channel,reply),
     subscribe: callback => {
       const listener = () => callback()
       ipcRenderer.on('chat:sync', listener)
@@ -40,7 +47,12 @@ contextBridge.exposeInMainWorld('mediaSpike', {
     logout: () => ipcRenderer.invoke('auth:logout'),
     invite: () => ipcRenderer.invoke('auth:invite')
   },
+  profile: {
+    get: id=>ipcRenderer.invoke('profile:get',id),
+    save: data=>ipcRenderer.invoke('profile:save',data)
+  },
   presence: {
+    status: mode=>ipcRenderer.invoke('presence:status',mode),
     heartbeat: input => ipcRenderer.invoke('presence:heartbeat', input),
     list: () => ipcRenderer.invoke('presence:list')
   },

@@ -1,19 +1,26 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { inject, onMounted, onBeforeUnmount, ref } from 'vue'
+import AvatarFace from './AvatarFace.vue'
+import { profilesKey, jpeg } from './profiles'
+const profiles=inject(profilesKey)!
 import VoiceIcon from './VoiceIcon.vue'
 import { profilePosition } from './profile-position'
+import { statusLabels,statusOf } from './status'
 import type { Member } from './chat'
 
 const props = defineProps<{
   anchor: HTMLElement
-  person: Member & { online:boolean, sharing:boolean, microphone_muted?:boolean, deafened?:boolean }
+  person: Member & { status?:keyof typeof statusLabels, signature?:string, online:boolean, sharing:boolean, microphone_muted?:boolean, deafened?:boolean }
   roomName: string
+  canMention: boolean
   self: boolean
   speaking: boolean
   audio: {volume:number, muted:boolean}
 }>()
 const emit = defineEmits<{
+  edit: []
   close: []
+  direct: []
   mention: []
   change: [value:{volume?:number, muted?:boolean}]
 }>()
@@ -50,12 +57,14 @@ onBeforeUnmount(() => {
 <template>
   <section ref="panel" class="member-card" popover="auto" role="dialog" :aria-label="'Профиль ' + person.nickname" @toggle="toggle">
     <div class="cover">
+      <img v-if="profiles.get(person.id)?.banner" :src="jpeg(profiles.get(person.id)!.banner!)" alt="">
       <button class="close" aria-label="Закрыть профиль" @click="panel?.hidePopover()">×</button>
     </div>
     <div class="info">
-      <div class="portrait" :class="{speaking, online:person.online}">{{ person.nickname.slice(0,1).toUpperCase() }}<i/></div>
+      <div class="portrait" :class="{speaking, online:person.online}"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)"/></div>
       <h2>{{ person.nickname }}</h2>
-      <div class="login">@{{ person.username }} · {{ person.online ? 'В сети' : 'Не в сети' }}</div>
+      <div class="login">@{{ person.username }} · {{ statusLabels[statusOf(person)] }}</div>
+      <p v-if="person.signature" class="signature">{{ person.signature }}</p>
       <div v-if="roomName" class="room">
         <VoiceIcon name="speaker"/><strong>{{ roomName }}</strong>
         <span v-if="person.sharing" class="live-tag">LIVE</span>
@@ -70,14 +79,20 @@ onBeforeUnmount(() => {
           <input type="checkbox" role="switch" :checked="audio.muted" @change="emit('change',{muted:($event.target as HTMLInputElement).checked})">
         </label>
       </div>
-      <button class="ping" @click="emit('mention')">@ Упомянуть в чате</button>
+      <button v-if="self" class="ping" @click="emit('edit')">Редактировать профиль</button>
+      <template v-else>
+        <button class="ping" @click="emit('direct')">Написать сообщение</button>
+        <button v-if="canMention" class="mention-action" @click="emit('mention')">@ Упомянуть в чате</button>
+      </template>
     </div>
   </section>
 </template>
 <style scoped>
 .member-card { position:fixed; inset:auto; margin:0; width:min(298px,calc(100vw - 20px)); max-height:calc(100vh - 20px); overflow:auto; padding:0; color:#f2f3f7; background:#1b1d23; border:1px solid #ffffff1a; border-radius:16px; box-shadow:0 12px 44px #0008; font:13px/1.4 system-ui }
-.cover { height:74px; background:radial-gradient(ellipse at 13% 100%,#5ab097,transparent 70%),linear-gradient(115deg,#277665,#34466c) }
-.close { float:right; margin:9px; width:27px; height:27px; border-radius:50%; background:#11151e85; font:20px/1 system-ui }
+.signature { margin:10px 0 0; color:#e4e6ed }
+.cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.cover { position:relative; height:74px; background:radial-gradient(ellipse at 13% 100%,#5ab097,transparent 70%),linear-gradient(115deg,#277665,#34466c) }
+.close { position:relative; float:right; margin:9px; width:27px; height:27px; border-radius:50%; background:#11151e85; font:20px/1 system-ui }
 .close:hover { background:#15171c }
 .info { padding:0 16px 16px; overflow-wrap:anywhere }
 .portrait { position:relative; margin-top:-39px; display:grid; place-items:center; width:74px; height:74px; border-radius:50%; background:#55577e; border:5px solid #1b1d23; font-size:26px; font-weight:700 }
@@ -99,6 +114,7 @@ output { color:#98e6c6; font-variant-numeric:tabular-nums }
 .mute input::before { content:''; display:block; width:14px; height:14px; background:white; border-radius:50% }
 .mute input:checked { background:#37966f }
 .mute input:checked::before { transform:translateX(14px) }
+.mention-action { width:100%; padding:8px; margin-top:5px; background:transparent; color:#bfc2ce }
 .ping { width:100%; margin-top:14px; background:#93dfbf; color:#142f26; font-weight:650; padding:9px; border-radius:8px }
 .ping:hover { background:#aff4d6 }
 </style>

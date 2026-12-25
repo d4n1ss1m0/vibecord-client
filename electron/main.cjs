@@ -1,4 +1,4 @@
-const { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, session } = require('electron')
+const { app, powerMonitor, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, session } = require('electron')
 const { setupChat } = require('./chat.cjs')
 const { micShortcut } = require('./mic-shortcut.cjs')
 const path = require('node:path')
@@ -13,7 +13,8 @@ if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY) {
   app.commandLine.appendSwitch('disable-vulkan')
   app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
 }
-app.whenReady().then(async () => {
+if (!app.requestSingleInstanceLock()) app.quit()
+else app.whenReady().then(async () => {
   const deploymentFile = path.resolve(__dirname, '../deployment.json')
   const origin = fs.existsSync(deploymentFile)
     ? JSON.parse(fs.readFileSync(deploymentFile, 'utf8')).mediaOrigin
@@ -40,6 +41,7 @@ app.whenReady().then(async () => {
   }
   const clearSession = async () => {
     stopChat()
+    if (!wc.isDestroyed()) wc.setBackgroundThrottling(true)
     clearInterval(presenceTimer)
     presenceTimer = undefined
     presenceState = { room: '', sharing: false, watching: [], microphone_muted: false, deafened: false }
@@ -57,7 +59,7 @@ app.whenReady().then(async () => {
     if (!res.ok) throw Error('HTTP ' + res.status + (typeof data.code === 'string' ? ' ' + data.code : ''))
     return data
   }
-  let audioPresence = false
+  let audioPresence = false, statusPresence = false
   const heartbeat = async () => {
     if (!sessionToken) throw Error('unauthorized')
     if (presenceInFlight) return presenceInFlight
@@ -66,7 +68,7 @@ app.whenReady().then(async () => {
         const token = sessionToken
         const body = presenceState
         try {
-          await request('/api/v1/presence/heartbeat', audioPresence ? body : { room:body.room, sharing:body.sharing, watching:body.watching }, token)
+          await request('/api/v1/presence/heartbeat', statusPresence ? {...body, idle:powerMonitor.getSystemIdleTime() >= 300} : audioPresence ? body : { room:body.room, sharing:body.sharing, watching:body.watching }, token)
         } catch (error) {
           if (body === presenceState && token === sessionToken) throw error
         }
@@ -87,12 +89,14 @@ app.whenReady().then(async () => {
     return (await res.json()).user
   }
   const portal = process.platform === 'linux' && !!(process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland')
+  const icon = path.join(app.getAppPath(), app.isPackaged ? 'vibecord.png' : 'packaging/vibecord.png')
   const win = new BrowserWindow({
     autoHideMenuBar: true,
-    ...(app.isPackaged ? { icon: path.join(app.getAppPath(), 'vibecord.png') } : {}),
+    icon,
     width: 980, height: 760, backgroundColor: '#171c21',
     webPreferences: { additionalArguments: portal ? ['--vibecord-wayland'] : [], preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
+  require('./tray.cjs').setupTray(require('electron'),win,icon)
   const wc = win.webContents
   const trusted = frame => !win.isDestroyed() && frame && frame === wc.mainFrame && frame.url === page
   const stopChat = setupChat({ ipcMain, wc, trusted, api, token: () => sessionToken, request })
@@ -107,7 +111,7 @@ app.whenReady().then(async () => {
   wc.on('render-process-gone', shortcut.clear)
   wc.on('destroyed', shortcut.clear)
   app.on('will-quit', shortcut.clear)
-  wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  require('./pip.cjs').setupPip(wc,trusted)
   wc.on('will-navigate', event => event.preventDefault())
   const ses = session.defaultSession
   ses.webRequest.onBeforeRequest({ urls: ['https://*/*', 'wss://*/*', 'http://*/*', 'ws://*/*'] }, (details, cb) => {
@@ -224,8 +228,27 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('presence:heartbeat', async (event, input) => {
     if (!trusted(event.senderFrame) || !sessionToken || !input || typeof input !== 'object' || Object.keys(input).some(k => !['room','sharing','watching','microphone_muted','deafened'].includes(k)) || typeof input.room !== 'string' || typeof input.sharing !== 'boolean' || !Array.isArray(input.watching) || input.watching.length > 6 || typeof input.microphone_muted !== 'boolean' || typeof input.deafened !== 'boolean' || input.watching.some(id => typeof id !== 'string' || id.length > 64)) throw Error('invalid_request')
+    wc.setBackgroundThrottling(!input.room)
     presenceState = { room: input.room, sharing: input.sharing, watching: [...input.watching], microphone_muted: input.room ? input.microphone_muted : false, deafened: input.room ? input.deafened : false }
     return heartbeat()
+  })
+  ipcMain.handle('profile:get', async (event,id)=>{
+    if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')
+    if (typeof id!=='string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw Error('invalid_id')
+    return request('/api/v1/community/profiles/'+id,undefined,sessionToken,'GET')
+  })
+  ipcMain.handle('profile:save', async (event,data)=>{
+    if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')
+    if (!data || typeof data.nickname!=='string' || !data.nickname.trim() || [...data.nickname].length>48 ||
+        typeof data.signature!=='string' || [...data.signature].length>128 || !Number.isSafeInteger(data.version) ||
+        [data.avatar,data.banner].some(v=>v!==undefined && (typeof v!=='string' || v.length>524288))) throw Error('invalid_profile')
+    const {nickname,signature,version,avatar,banner}=data
+    return request('/api/v1/community/profile',{nickname,signature,version,avatar,banner},sessionToken,'PATCH')
+  })
+  ipcMain.handle('presence:status', async (event,mode) => {
+    if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')
+    if (!['online','idle','dnd','invisible'].includes(mode)) throw Error('invalid_status')
+    return request('/api/v1/community/status',{mode},sessionToken,'PUT')
   })
   ipcMain.handle('presence:list', async event => {
     if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')
@@ -233,6 +256,7 @@ app.whenReady().then(async () => {
     let data
     try { data = await res.json() } catch { data = {} }
     if (!res.ok) throw Error('HTTP ' + res.status + (typeof data.code === 'string' ? ' ' + data.code : ''))
+    statusPresence = !!data.users?.some(user => typeof user.mode === 'string')
     const supported = data.users?.some(user => typeof user.microphone_muted === 'boolean' && typeof user.deafened === 'boolean')
     if (supported && !audioPresence) {
       audioPresence = true

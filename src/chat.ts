@@ -1,7 +1,11 @@
-export type Member = {id:string, username:string, nickname:string}
-export type Channel = {id:string,kind:'voice'|'text',name:string,latest:string,unread:number,mentions:number}
+export type Reply = {id:string,author:string,text:string}
+export type Draft = {text:string,file?:File,reply?:Reply}
+export type Reaction = {message:string,emoji:string,users:string[]}
+export type Emojis = {standard:string[],custom:Record<string,string>}
+export type Member = {role?:string,id:string, username:string, nickname:string}
+export type Channel = {reaction_version?:number,emoji_count?:number,id:string,peer_id?:string,kind:'voice'|'text'|'dm',name:string,latest:string,unread:number,mentions:number}
 export type Attachment = {id:string,name:string,size:number,type:string,sha256:string}
-export type Message = {channel:string,file?:Attachment,id:string, client_id:string, author:Member, text:string, mentions:string[], created_at:string}
+export type Message = {reply?:Reply,channel:string,file?:Attachment,id:string, client_id:string, author:Member, text:string, mentions:string[], created_at:string}
 
 export function completion(text:string, caret:number) {
   const match = text.slice(0,caret).match(/(?:^|[^\p{L}\p{N}_@])@([\p{L}\p{N}._-]*)$/u)

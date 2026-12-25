@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import { RemoteAudioTrack, Track, type RemoteTrack } from 'livekit-client'
+import { floatVideo } from './pip'
 import { attachPreview } from './preview'
 import Playback from './Playback.vue'
 import VoiceIcon from './VoiceIcon.vue'
 
 const props = defineProps<{ name: string, localVideo?: MediaStreamTrack, tracks: RemoteTrack[], viewers: string[], deaf: boolean }>()
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [], pipKey: [event: KeyboardEvent] }>()
 const root = ref<HTMLElement>()
 const previewElement = ref<HTMLVideoElement>()
 watchEffect(onCleanup => {
@@ -22,6 +23,23 @@ const fullscreen = ref(false)
 const error = ref('')
 const videos = computed(() => props.tracks.filter(t => t.source === Track.Source.ScreenShare))
 const audio = computed(() => props.tracks.filter(t => t.source === Track.Source.ScreenShareAudio))
+const pipTrack = computed(() => props.localVideo ?? videos.value[0]?.mediaStreamTrack)
+const floating = ref(false)
+let closePip: (()=>void) | undefined
+function togglePip() {
+  error.value = ''
+  if (closePip) return closePip()
+  if (!pipTrack.value) return
+  try {
+    closePip = floatVideo(pipTrack.value, props.name, () => {
+      floating.value = false
+      closePip = undefined
+    }, event => emit('pipKey', event))
+    floating.value = true
+  } catch { error.value = 'Не удалось открыть «Картинку в картинке».' }
+}
+watch(pipTrack, () => closePip?.())
+onBeforeUnmount(() => closePip?.())
 function syncFullscreen() { fullscreen.value = document.fullscreenElement === root.value }
 async function toggleFullscreen() {
   error.value = ''
@@ -61,6 +79,7 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', syncFulls
       </template>
       <span v-if="!localVideo && !audio.length" class="broadcast-audio-state">Без звука</span>
       <span class="broadcast-viewers" :title="viewers.join(', ')">{{ viewers.length ? viewers.join(', ') : localVideo ? 'Зрителей нет' : 'Вы смотрите' }}</span>
+      <button class="broadcast-icon pip-control" :aria-pressed="floating" :disabled="!pipTrack" :title="floating ? 'Закрыть мини-окно' : 'Картинка в картинке'" @click="togglePip"><VoiceIcon name="pip"/></button>
       <button class="broadcast-icon" :title="fullscreen ? 'Выйти из полного экрана' : 'Во весь экран'" @click="toggleFullscreen"><VoiceIcon :name="fullscreen ? 'minimize' : 'maximize'"/></button>
     </footer>
     <p v-if="error" class="broadcast-error" role="alert">{{ error }}</p>
