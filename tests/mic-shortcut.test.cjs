@@ -46,11 +46,11 @@ test('focused shortcut ignores key repeat, recording and disconnected state', ()
     exports: local, require: () => ({...vue, onBeforeUnmount() {}}),
     localStorage: {getItem() {return null}, setItem() {}},
     window: { addEventListener(name, fn) {handlers[name] = fn},
-      mediaSpike: {bindMicShortcut: async () => false, onMicShortcut() {}} }
+      mediaSpike: {bindVoiceShortcut: async () => false, onVoiceShortcut() {}} }
   })
   let calls = 0
   const joined = vue.ref(true)
-  const shortcut = local.useMicShortcut(joined, () => calls++)
+  const shortcut = local.useVoiceShortcuts(joined, () => calls++,()=>{}).mic
   const press = (repeat = false) => handlers.keydown({code:'KeyM', ctrlKey:true, shiftKey:true, repeat,
     preventDefault() {}, stopPropagation() {}, getModifierState: () => false})
   press(); press(true); press(true)
@@ -72,9 +72,9 @@ test('Alt+2 works even with a silent global registration and handles both delive
     Date: {now: () => time},
     localStorage: {getItem: k => saved.get(k), setItem: (k,v) => saved.set(k,v)},
     window: { addEventListener(name, fn) {handlers[name] = fn},
-      mediaSpike: {bindMicShortcut: async key => key === 'Alt+2', onMicShortcut(fn) {globalPress = fn}} }
+      mediaSpike: {bindVoiceShortcut: async key => key === 'Alt+2', onVoiceShortcut(fn) {globalPress = fn}} }
   })
-  const shortcut = local.useMicShortcut(vue.ref(true), () => calls++)
+  const shortcut = local.useVoiceShortcuts(vue.ref(true), () => calls++,()=>{}).mic
   const press = (code = 'Digit2') => handlers.keydown({code, altKey:true, repeat:false,
     preventDefault() {}, stopPropagation() {}, getModifierState: () => false})
   shortcut.background.value = true
@@ -107,11 +107,11 @@ test('single keys work outside editors and only non-printable single keys regist
     exports:local,require:()=>({...vue,onBeforeUnmount(){}}),
     localStorage:{getItem(){return null},setItem(){}},
     window:{addEventListener(k,v){handlers[k]=v},mediaSpike:{
-      bindMicShortcut:async key=>{registrations.push(key);return validShortcut(key)},
-      onMicShortcut(fn){handlers.system=fn}
+      bindVoiceShortcut:async (key,action)=>{if(action==="mic")registrations.push(key);return validShortcut(key)},
+      onVoiceShortcut(fn){handlers.system=fn}
     }}
   })
-  const joined=vue.ref(true), s=local.useMicShortcut(joined,()=>calls++)
+  const joined=vue.ref(true), s=local.useVoiceShortcuts(joined,()=>calls++,()=>{}).mic
   function press(code,editor=false,repeat=false){
     let stopped=false
     handlers.keydown({code,repeat,getModifierState:()=>false,preventDefault(){stopped=true},stopPropagation(){},
@@ -145,4 +145,50 @@ test('single keys work outside editors and only non-printable single keys regist
   assert.equal(registrations.at(-1),'')
   handlers.system('Insert')
   assert.equal(calls,5)
+})
+
+test('headphones and mic are independent in the window, PiP, recorder and background',async()=>{
+  const vue=require('vue'), local={}, handlers={}, active=new Map(), calls=[]
+  const saved=new Map([['vibecord.micKey','Alt+2'],['vibecord.backgroundKey','true']])
+  runInNewContext(ts.transpile(readFileSync(require.resolve('../src/mic-shortcut.ts'),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),{
+    exports:local,require:()=>({...vue,onBeforeUnmount(){}}),
+    localStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
+    window:{addEventListener(k,v){handlers[k]=v},mediaSpike:{
+      bindVoiceShortcut:async(key,action)=>{active.set(action,key);return validShortcut(key)},
+      onVoiceShortcut(fn){handlers.system=fn}
+    }}
+  })
+  const joined=vue.ref(true)
+  const shortcuts=local.useVoiceShortcuts(joined,()=>calls.push('mic'),()=>calls.push('deaf'))
+  const {headphones}=shortcuts
+  const key=(code,mods={})=>({code,...mods,getModifierState:()=>false,preventDefault(){},stopPropagation(){}})
+  assert.equal(headphones.key.value,'Control+Shift+D')
+  handlers.keydown(key('KeyD',{ctrlKey:true,shiftKey:true}))
+  handlers.keydown(key('KeyD',{ctrlKey:true,shiftKey:true,repeat:true}))
+  assert.deepEqual(calls,['deaf'])
+  headphones.recording.value=true
+  await vue.nextTick()
+  assert.equal(active.get('mic'),'')
+  handlers.keydown(key('Digit2',{altKey:true}))
+  assert.match(headphones.hint.value,/микрофон/)
+  assert.equal(headphones.recording.value,true)
+  handlers.system('Alt+2')
+  handlers.keydown(key('F8'))
+  headphones.background.value=true
+  await vue.nextTick()
+  assert.equal(active.get('mic'),'Alt+2')
+  assert.equal(active.get('headphones'),'F8')
+  assert.equal(saved.get('vibecord.headphonesKey'),'F8')
+  assert.equal(saved.get('vibecord.headphonesBackgroundKey'),'true')
+  handlers.system('Alt+2')
+  shortcuts.keydown(key('F8'))
+  handlers.system('F8')
+  assert.deepEqual(calls,['deaf','mic','deaf'])
+  joined.value=false
+  await vue.nextTick()
+  assert.equal(active.get('mic'),'')
+  assert.equal(active.get('headphones'),'')
+  handlers.system('F8')
+  assert.equal(calls.length,3)
 })

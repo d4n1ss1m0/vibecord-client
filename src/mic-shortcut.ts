@@ -10,46 +10,72 @@ export function accelerator(event: KeyboardEvent) {
   return ['Alt+F4','Control+W','Control+Q','Control+R','Control+Shift+R','Control+Shift+I'].includes(value) ? '' : value
 }
 
-export function useMicShortcut(joined: Ref<boolean>, toggle: () => void) {
-  const key = ref(localStorage.getItem('vibecord.micKey') ?? defaultKey)
-  const background = ref(localStorage.getItem('vibecord.backgroundKey') === 'true')
-  const globalAllowed = computed(() => !!key.value && !/^[A-Z0-9]$/.test(key.value))
-  const registered = ref(false)
-  const recording = ref(false)
-  const hint = ref('')
-  const detected = ref('')
-  let previous: { source: 'window' | 'system', time: number } | undefined
-  function activate(source: 'window' | 'system') {
-    // The portal may report success but still forward the key to Chromium.
-    // Handle either path, ignoring the other half of the same key press.
-    const time = Date.now()
-    if (previous && source !== previous.source && time - previous.time < 250) {
-      previous = undefined
-      return
+type Action = 'mic' | 'headphones'
+
+export function useVoiceShortcuts(joined: Ref<boolean>, toggleMic: () => void, toggleDeaf: () => void) {
+  const recorder = ref<Action>()
+  const mic = binding('mic', defaultKey, toggleMic)
+  const headphones = binding('headphones', 'Control+Shift+D', toggleDeaf)
+  const bindings = [mic, headphones]
+  if (mic.key.value && mic.key.value === headphones.key.value) headphones.finish('')
+
+  function binding(action: Action, initial: string, toggle: () => void) {
+    const keyStore = 'vibecord.' + action + 'Key'
+    const bgStore = action === 'mic' ? 'vibecord.backgroundKey' : 'vibecord.headphonesBackgroundKey'
+    const key = ref(localStorage.getItem(keyStore) ?? initial)
+    const background = ref(localStorage.getItem(bgStore) === 'true')
+    const globalAllowed = computed(() => !!key.value && !/^[A-Z0-9]$/.test(key.value))
+    const registered = ref(false)
+    const recording = computed({
+      get: () => recorder.value === action,
+      set: (active: boolean) => { recorder.value = active ? action : undefined }
+    })
+    const hint = ref('')
+    const detected = ref('')
+    let previous: { source: 'window' | 'system', time: number } | undefined
+    function activate(source: 'window' | 'system') {
+      // The portal may report success but still forward the key to Chromium.
+      // Handle either path, ignoring the other half of the same key press.
+      const time = Date.now()
+      if (previous && source !== previous.source && time - previous.time < 250) {
+        previous = undefined
+        return
+      }
+      previous = { source, time }
+      detected.value = source === 'window' ? 'Нажатие в окне' : 'Системное сочетание'
+      if (joined.value) toggle()
     }
-    previous = { source, time }
-    detected.value = source === 'window' ? 'Нажатие в окне' : 'Системное сочетание'
-    if (joined.value) toggle()
+    function finish(value = key.value) {
+      const other = bindings.find(item => item.action !== action && item.key.value === value)
+      if (value && other) {
+        hint.value = other.action === 'mic' ? 'Эта клавиша уже управляет микрофоном.' : 'Эта клавиша уже управляет наушниками.'
+        return
+      }
+      detected.value = ''
+      previous = undefined
+      key.value = value
+      recording.value = false
+      hint.value = ''
+    }
+    watch([joined, key, background, recorder], async (_, __, cleanup) => {
+      localStorage.setItem(keyStore, key.value)
+      localStorage.setItem(bgStore, String(background.value))
+      registered.value = false
+      let current = true
+      cleanup(() => { current = false })
+      const requested = joined.value && background.value && globalAllowed.value && !recorder.value ? key.value : ''
+      const result = await window.mediaSpike.bindVoiceShortcut(requested,action).catch(() => false)
+      if (current) registered.value = result
+    }, { immediate: true })
+    return { action, initial, key, background, globalAllowed, registered, recording, hint, finish, detected, activate }
   }
-  function finish(value = key.value) {
-    detected.value = ''
-    previous = undefined
-    key.value = value
-    recording.value = false
-    hint.value = ''
+  function cancel() {
+    bindings.find(item => item.recording.value)?.finish()
   }
-  watch([joined, key, background, recording], async (_, __, cleanup) => {
-    localStorage.setItem('vibecord.micKey', key.value)
-    localStorage.setItem('vibecord.backgroundKey', String(background.value))
-    registered.value = false
-    let current = true
-    cleanup(() => { current = false })
-    const requested = joined.value && background.value && globalAllowed.value && !recording.value ? key.value : ''
-    const result = await window.mediaSpike.bindMicShortcut(requested).catch(() => false)
-    if (current) registered.value = result
-  }, { immediate: true })
   function keydown(event: KeyboardEvent) {
-    if (recording.value) {
+    const active = bindings.find(item => item.recording.value)
+    if (active) {
+      const { finish, hint } = active
       if (event.code === 'Tab') { finish(); return }
       event.preventDefault()
       event.stopPropagation()
@@ -60,24 +86,27 @@ export function useMicShortcut(joined: Ref<boolean>, toggle: () => void) {
       else hint.value = 'Нажмите букву, цифру, F1–F12 или Insert. Можно добавить Ctrl или Alt, в том числе с Shift.'
       return
     }
-    if (!key.value || accelerator(event) !== key.value) return
+    const value = accelerator(event)
+    const item = bindings.find(b => b.key.value === value)
+    if (!value || !item) return
+    const { globalAllowed, activate } = item
     const target = event.target as HTMLElement | null
     if (!globalAllowed.value && (target?.isContentEditable || target?.closest?.('input, textarea, select, [role="textbox"]'))) return
     if (!joined.value && !target?.closest?.('.recorder')) return
     event.preventDefault()
     if (!event.repeat) activate('window')
   }
-  const unsubscribe = window.mediaSpike.onMicShortcut(value => {
-    if (globalAllowed.value && background.value && joined.value && !recording.value && value === key.value) activate('system')
+  const unsubscribe = window.mediaSpike.onVoiceShortcut(value => {
+    const item = bindings.find(b => b.key.value === value)
+    if (item?.globalAllowed.value && item.background.value && joined.value && !recorder.value) item.activate('system')
   })
-  const cancel = () => { if (recording.value) finish() }
   window.addEventListener('keydown', keydown, true)
   window.addEventListener('blur', cancel)
   onBeforeUnmount(() => {
     window.removeEventListener('keydown', keydown, true)
     window.removeEventListener('blur', cancel)
     unsubscribe()
-    void window.mediaSpike.bindMicShortcut('').catch(() => {})
+    for (const item of bindings) void window.mediaSpike.bindVoiceShortcut('',item.action).catch(() => {})
   })
-  return { key, background, globalAllowed, registered, keydown, recording, hint, finish, detected }
+  return { mic, headphones, bindings, keydown, cancel }
 }

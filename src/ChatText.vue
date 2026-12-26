@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
-import { formatChat } from './chatFormat'
+import { formatChat, emojiOnly } from './chatFormat'
 
-const props = defineProps<{ text:string,custom:Record<string,string> }>()
-const emit = defineEmits<{ resize:[] }>()
-const spans = computed(() => formatChat(props.text,props.custom))
+const props = defineProps<{ text:string,custom:Record<string,string>,memberIds:ReadonlyMap<string,string> }>()
+const emit = defineEmits<{ resize:[],profile:[event:MouseEvent,username:string] }>()
+const spans = computed(() => formatChat(props.text,props.custom,props.memberIds))
 const preview = computed(() => spans.value.find(part => part.preview)?.href)
 const paragraph = ref<HTMLElement>()
 type Video = Awaited<ReturnType<typeof window.mediaSpike.chat.videoPreview>>
@@ -28,6 +28,8 @@ watch([paragraph, () => props.text], ([element], _, cleanup) => {
 })
 const show = ref(false)
 const error = ref('')
+// Editing a link must not carry over permission to load another external image.
+watch(preview,()=>{show.value=false;error.value=''})
 async function open(href:string) {
   error.value = ''
   try { await window.mediaSpike.chat.openLink(href) }
@@ -35,7 +37,12 @@ async function open(href:string) {
 }
 </script>
 <template>
-  <p ref="paragraph" class="message-text"><template v-for="(part,i) in spans" :key="i"><a v-if="part.href" :href="part.href" :title="part.href" :class="part.style" @click.prevent="open(part.href)" @auxclick.prevent>{{ part.text }}</a><img v-else-if="part.kind==='emoji'" class="inline-emoji" :alt="part.text" :title="part.text" :src="'data:image/png;base64,'+custom[part.text.slice(1,-1)]"><span v-else :class="[part.kind,part.style]">{{ part.text }}</span></template></p>
+  <p ref="paragraph" class="message-text" :class="{'emoji-only':emojiOnly(spans)}"><template v-for="(part,i) in spans" :key="i">
+    <a v-if="part.href" :href="part.href" :title="part.href" :class="part.style" @click.prevent="open(part.href)" @auxclick.prevent>{{ part.text }}</a>
+    <button v-else-if="part.username" type="button" class="mention" :class="part.style" aria-haspopup="dialog" :title="'Профиль '+part.text" @click="emit('profile',$event,part.username)">{{ part.text }}</button>
+    <img v-else-if="part.kind==='emoji'" class="inline-emoji" :alt="part.text" :title="part.text" :src="'data:image/png;base64,'+custom[part.text.slice(1,-1)]">
+    <span v-else :class="[part.kind,part.style]">{{ part.text }}</span>
+  </template></p>
   <a v-if="video" class="video-card" :href="video.href" :title="'Открыть в браузере · '+video.service"
     @click.prevent="open(video.href)" @auxclick.prevent>
     <span class="video-byline"><b>{{ video.service }}</b><span v-if="video.author">{{ video.author }}</span></span>

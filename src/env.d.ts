@@ -1,7 +1,8 @@
 interface Window {
   mediaSpike: {
-    bindMicShortcut(key: string): Promise<boolean>
-    onMicShortcut(callback: (key: string) => void): () => void
+    pipFullscreen(action:'toggle'|'escape'):Promise<boolean>
+    bindVoiceShortcut(key: string, action: 'mic'|'headphones'): Promise<boolean>
+    onVoiceShortcut(callback: (key: string) => void): () => void
     chat: {
       videoPreview(links:string[]):Promise<{service:string,title:string,author:string,image:string,href:string}|null>
       openLink(href:string):Promise<void>
@@ -19,6 +20,11 @@ interface Window {
       file(id:string,save:null):Promise<Uint8Array<ArrayBuffer>>
       file(id:string,save:string):Promise<void>
       upload(channel:string,id:string,text:string,name:string,bytes:Uint8Array,reply?:string):Promise<import('./chat').Message>
+      edit(channel:string,id:string,text:string): Promise<import('./chat').Message>
+      remove(channel:string,id:string): Promise<void>
+      messages(channel:string,ids:string[]): Promise<{messages:import('./chat').Message[]}>
+      typing(channel:string,active:boolean): Promise<void>
+      onTyping(cb:(data:{channel:string,user_id:string,active:boolean})=>void):()=>void
       history(direction:'before'|'after', cursor:string,channel:string): Promise<{messages:import('./chat').Message[], more:boolean}>
       send(id:string,text:string,channel:string,reply?:string): Promise<import('./chat').Message>
       subscribe(callback:()=>void): ()=>void

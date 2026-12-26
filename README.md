@@ -1,6 +1,6 @@
 # Desktop media trial
 
-This client consumes backend contract 0.11.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
+This client consumes backend contract 0.12.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After a temporary network or keyring failure, use **Повторить вход без пароля** to retry the saved session. Logout or an HTTP 401 during session validation clears the local token. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
 
 ## Install the desktop build
 
@@ -56,7 +56,7 @@ python3 packaging/build.py linux --origin "$MEDIA_ORIGIN" --electron-zip "$LINUX
 
 Set MEDIA_ORIGIN to the public HTTPS origin before building. Only the origin is written to the package. PIPEWIRE_PREFIX points at the extracted usr directory from the Debian pipewire-bin package, with its bin and share/doc directories. For 0.1.1 the build used NSIS 3.11, Debian pipewire-bin 1.4.2-1~bpo12+1 (amd64), appimagetool SHA-256 `e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03` and type-2 runtime SHA-256 `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`. The trial packages are unsigned.
 
-The stream viewer groups video, stream audio, viewers and fullscreen controls in a single card. Double-click video to toggle fullscreen. Voice amplification and stream volume are independent. Boosting already loud voices can clip.
+The stream viewer groups video, stream audio, viewers and fullscreen controls in a single card. Click the eye count in the video header to see viewers, including on your own preview. The sidebar also shows the count when your preview is hidden. Counts reflect visible members reporting that stream in the same room through presence. Invisible accounts and clients that omit viewer metadata are not counted. Double-click video to toggle fullscreen. Voice amplification and stream volume are independent. Boosting already loud voices can clip.
 
 
 
@@ -74,27 +74,45 @@ The profile and call toolbar share microphone and headphone controls. Green outl
 
 Select each publisher under **Трансляции** or click **Смотреть все** to subscribe to all current remote shares in the room. Future shares still require selection. Each viewer keeps its own volume, mute and fullscreen controls. Close one viewer to unsubscribe from that share alone. The silent local preview is independent. The grid adapts to the available space for up to six tiles, including the preview. Concurrent subscriptions increase network and decode load.
 
+### Microphone processing
+
+In **Голос и звук**, WebRTC noise suppression and echo cancellation default to on. Automatic gain defaults to off to avoid raising background noise during pauses. Check the warning below the switches with the microphone active if the OS does not confirm the requested settings. These controls apply on the sender and do not process shared application audio.
+
+**Активация по голосу** is opt-in. The mono gate opens at the saved RMS threshold (−70 to −12 dBFS, default −48), holds down to 6 dB below that level and fades out over 40 ms after 180 ms of quiet. It cannot remove noise mixed with speech. Test with quiet words, pauses, mute/unmute and an input switch. Disable it if soft syllables disappear.
+
+**Проверить микрофон** starts a separate local capture with the selected input and processing. The meter shows pre-gate RMS and playback follows the gate and selected output. Wear headphones. A live call mic stays live, so mute it first for a private test. Closing settings, hiding the app or changing devices ends the test.
+
+### Call diagnostics
+
+Click the signal bars in the voice panel. LiveKit supplies the connection rating. While open, the panel samples WebRTC about once a second using the pinned SDK’s transport manager. It shows the highest selected-pair RTT to the SFU, highest incoming jitter, cumulative inbound loss across current streams, highest recent outbound loss fraction reported by the peer, transport payload rates and available video dimensions/FPS. Missing reports display a dash. Recheck transport access when upgrading LiveKit.
+
 ### Settings and microphone shortcut
 
 Open **Настройки** next to your profile. **Голос и звук** manages the input, output, voice volume and microphone processing. Devices refresh when the list changes. **Уведомления** controls local cues and offers a playback check.
 
-In **Горячие клавиши**, click the binding and press a single letter, digit, F1–F12, Insert, or a supported combination with Ctrl or Alt and optional Shift. Esc cancels recording. The default Ctrl+Shift+M toggles the microphone during a call unless deafened or busy. Bindings persist on this device. Single letters and digits work outside editors in VibeCord only. For a single global key, choose F8 or Insert and enable **Работать в фоне**. Background registration is opt-in and limited to the joined room. Focused and system presses are deduplicated. In the window, number-row and numpad digits are equivalent. The shortcuts panel shows the last input path and microphone state when testing a binding. On Wayland, compositor and portal support determine whether global registration works.
+In **Горячие клавиши**, click the binding and press a single letter, digit, F1–F12, Insert, or a supported combination with Ctrl or Alt and optional Shift. Esc cancels recording. The default Ctrl+Shift+M toggles the microphone during a call unless deafened or busy. Ctrl+Shift+D toggles deafen, muting the microphone and restoring its previous state on return. The two bindings and their background switches persist independently on this device. The recorder rejects duplicate assignments. Single letters and digits work outside editors in VibeCord only. For a single global key, choose F8 or Insert and enable **Работать в фоне**. Background registration is opt-in and limited to the joined room. Focused and system presses are deduplicated. In the window, number-row and numpad digits are equivalent. The shortcuts panel shows the last input path and current voice state when testing a binding. On Wayland, compositor and portal support determine whether global registration works.
 
 ### Desktop controls (0.12.0)
 
-Closing the main window prompts once per run before enabling close-to-tray. Hiding keeps the current voice, microphone, sharing and viewing state. Reopen through the tray or by launching the same app profile again. Use **Выйти из VibeCord** in the tray menu to quit. If tray creation fails the close button exits normally. Linux desktop environments may require an indicator extension to display the tray.
+Chat hides the central call toolbar while keeping the sidebar voice controls available. Click a recognized @mention to open the member card. Messages containing only Unicode or server emoji use a larger size.
 
-Use **Картинка в картинке** next to fullscreen to float a shared screen or local preview. The resizable window reuses the active video track and leaves audio in the main viewer. Choosing a different broadcast replaces the floating video. Escape or closing the floating window leaves the subscription intact. Ending the stream, closing the viewer or leaving the call closes its floating window. Always-on-top behavior depends on the window manager.
+Closing the main window hides it in the tray immediately without a confirmation dialog. Hiding keeps the current voice, microphone, sharing and viewing state. Reopen through the tray or by launching the same app profile again. Use **Выйти из VibeCord** in the tray menu to quit. If tray creation fails the close button exits normally. Linux desktop environments may require an indicator extension to display the tray.
+
+Use **Картинка в картинке** next to fullscreen to float a shared screen or local preview. The resizable window reuses the active video track and leaves audio in the main viewer. Choosing a different broadcast replaces the floating video. Double-click the video or use the fullscreen button in the frameless window. Escape exits fullscreen first, then closes the floating window without unsubscribing. Viewer controls hide after two seconds of inactivity or immediately on blur. Ending the stream, closing the viewer or leaving the call closes its floating window. Always-on-top behavior depends on the window manager.
 
 To check on Windows and Linux, join a test room, assign F8, check mute once per press with the app focused and hidden, and verify that leaving releases the binding. Test Alt+2 and a single M while typing. Switch between two PiP sources, verify silent local preview, remote volume and deafen, hide and restore the app, then exit via tray.
 
 ### Shared channels
 
-Select **# общий** with or without joining voice. Switching views keeps voice and existing stream subscriptions active. Press Enter to send, Shift+Enter for a line break. Type @ and search by nickname or username. Use arrows and Tab or Enter to complete, or click a name in the roster or chat. Mentions use the account login. A highlighted row, unread badge and optional message sound identify incoming mentions. Old history does not play sounds. Read position follows your account across devices. A focused channel at the bottom advances its cursor. Administrators can use + beside each section to create channels. The right roster includes offline accounts.
+Select **# общий** with or without joining voice. Switching views keeps voice and existing stream subscriptions active. Press Enter to send, Shift+Enter for a line break. Type @ and search by nickname or username. Use arrows and Tab or Enter to complete, or click a name in the roster or chat. Mentions use the account login. A highlighted row, unread badge and optional message sound identify incoming mentions. Old history does not play sounds. Read position follows your account across devices. A focused channel at the bottom advances its cursor. Scrolling up pauses automatic following. Use **К последним** to resume. When testing history, check that loading older pages or an image above the viewport keeps the same message in view. Administrators can use + beside each section to create channels. The right roster includes offline accounts.
 
 The main process holds credentials, obtains short-lived WebSocket tickets, and fetches authenticated pages after change notifications. A periodic REST refresh catches missed events. Sending the same unchanged draft after a network error reuses its client UUID. Deploy backend 0.8.0 and update the proxy before upgrading clients. Desktop notifications hide message contents and open the relevant channel when clicked. Toggle them in Настройки → Уведомления.
 
 Paste, drop or pick one file per message (100 MiB). PNG, JPEG, GIF and WebP files up to 16 MiB preview inline without file labels. Hover the image or focus its save button with Tab to download it. The first direct HTTPS image link per message (GIF, PNG, JPEG or WebP) previews only after a click. The external host can see the viewer’s IP address. Downloads require selecting a new filename if the destination exists.
+
+### Editing, deletion and typing (contract 0.12.0)
+
+Hover your own message to edit it or confirm deletion for everyone. Enter saves, Shift+Enter inserts a newline, Escape cancels. An edited message carries a timestamp and deleted messages retain a placeholder for replies. Attachment downloads are blocked after deletion. Both shared chats and DMs support typing indicators. No draft content leaves the composer before sending. Indicators expire after six seconds without an update. These actions require a server advertising message_version.
 
 ### Chat formatting (desktop 0.8.1)
 
@@ -118,7 +136,9 @@ Use the smile button to insert Unicode or server emoji at the caret. Admins can 
 
 The first supported public video link among the first 32 links in a message gets a clickable card near the viewport. YouTube (including Shorts, live and youtu.be), Vimeo and Dailymotion open in the system browser at the original URL. The desktop client automatically requests oEmbed metadata and an optional cover from fixed provider and CDN hosts. These hosts see the viewer IP and the public video ID. No chat credentials, provider cookies, tracking parameters or message text are sent. The client ignores remote HTML, rejects redirects and caches up to 32 results in memory. An unavailable preview leaves the link usable. No server update is required for cards.
 
-### Direct messages and presence (0.11.0)
+### Direct messages and presence (0.11.1)
+
+Use backend 0.11.1 for viewer lists and DMs with registration-issued account IDs. If a 0.11.0 server rejects watched IDs, the desktop client retries without viewer metadata, preserving voice and online status. It retries the complete list after one minute.
 
 Click another member, including an offline member, and choose **Написать сообщение**. Reopen conversations under **Личные сообщения**. Each dialog has its own draft, history, unread count, attachments, replies and reactions. Server-side access is limited to the pair. Server operators with database access can read messages.
 

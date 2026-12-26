@@ -2,6 +2,18 @@ import { computed, ref, watch, type Ref } from 'vue'
 import type { Channel, Member, Draft } from './chat'
 
 const api = window.mediaSpike.chat
+function directMessageError(error: unknown) {
+  const detail = String(error)
+  if (detail.includes('HTTP 400 invalid_peer')) return 'Сервер отклонил ID собеседника. Для личных сообщений нужен сервер VibeCord 0.11.1 или новее.'
+  if (detail.includes('invalid_peer')) return 'Не удалось определить собеседника. Откройте его профиль в списке участников.'
+  if (detail.includes('member_not_found')) return 'Пользователь не найден.'
+  if (detail.includes('HTTP 401') || detail.includes('unauthorized')) return 'Сессия истекла. Войдите заново.'
+  if (detail.includes('HTTP 429')) return 'Слишком много запросов. Попробуйте чуть позже.'
+  if (detail.includes('invalid_conversation')) return 'Диалог не появился в списке каналов. Попробуйте открыть его ещё раз.'
+  if (detail.includes('HTTP 404')) return 'Сервер не поддерживает личные сообщения. Проверьте версию сервера и настройки прокси.'
+  if (detail.includes('HTTP 5')) return 'Ошибка сервера при открытии диалога. Повторите попытку позже.'
+  return 'Не удалось связаться с сервером. Проверьте подключение.'
+}
 export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>void,quiet:()=>boolean) {
   const general:Channel={id:'general',name:'общий',kind:'text',latest:'0',unread:0,mentions:0}
   const defaults:Channel[]=[general,...[['lounge','Общий голос'],['games','Игры']].map(([id,name])=>({...general,id,name,kind:'voice' as const}))]
@@ -39,7 +51,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
       if(!channels.value.some(c=>c.id===id))channels.value=[...channels.value,dm]
       openChannel(id)
       refresh()
-    }catch{if(run===opening)directError.value='Не удалось открыть диалог. Проверьте подключение и версию сервера.'}
+    }catch(error){if(run===opening)directError.value=directMessageError(error)}
   }
   watch(user,(account,_,cleanup)=>{
     opening++

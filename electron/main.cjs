@@ -26,19 +26,7 @@ else app.whenReady().then(async () => {
   let presenceState = { room: '', sharing: false, watching: [], microphone_muted: false, deafened: false }
   let presenceTimer
   let presenceInFlight
-  const sessionStorageAvailable = async () => {
-    if (!await safeStorage.isAsyncEncryptionAvailable()) return false
-    return safeStorage.getSelectedStorageBackend() !== 'basic_text'
-  }
-  const persistSession = async token => {
-    if (!await sessionStorageAvailable()) return false
-    const encrypted = await safeStorage.encryptStringAsync(token)
-    const pending = sessionFile + '.tmp'
-    await fs.promises.writeFile(pending, encrypted, { mode: 0o600 })
-    await fs.promises.chmod(pending, 0o600)
-    await fs.promises.rename(pending, sessionFile)
-    return true
-  }
+  const sessionStore = require('./session-store.cjs').createSessionStore(sessionFile, safeStorage)
   const clearSession = async () => {
     stopChat()
     if (!wc.isDestroyed()) wc.setBackgroundThrottling(true)
@@ -46,8 +34,7 @@ else app.whenReady().then(async () => {
     presenceTimer = undefined
     presenceState = { room: '', sharing: false, watching: [], microphone_muted: false, deafened: false }
     sessionToken = ''
-    await fs.promises.rm(sessionFile, { force: true })
-    await fs.promises.rm(sessionFile + '.tmp', { force: true })
+    await sessionStore.clear()
   }
   const request = async (route, body, token = '', method = 'POST') => {
     const res = await fetch(new URL(route, api), {
@@ -59,6 +46,7 @@ else app.whenReady().then(async () => {
     if (!res.ok) throw Error('HTTP ' + res.status + (typeof data.code === 'string' ? ' ' + data.code : ''))
     return data
   }
+  const sendHeartbeat = require('./presence.cjs').createHeartbeatSender(request)
   let audioPresence = false, statusPresence = false
   const heartbeat = async () => {
     if (!sessionToken) throw Error('unauthorized')
@@ -68,7 +56,7 @@ else app.whenReady().then(async () => {
         const token = sessionToken
         const body = presenceState
         try {
-          await request('/api/v1/presence/heartbeat', statusPresence ? {...body, idle:powerMonitor.getSystemIdleTime() >= 300} : audioPresence ? body : { room:body.room, sharing:body.sharing, watching:body.watching }, token)
+          await sendHeartbeat(statusPresence ? {...body, idle:powerMonitor.getSystemIdleTime() >= 300} : audioPresence ? body : { room:body.room, sharing:body.sharing, watching:body.watching }, token)
         } catch (error) {
           if (body === presenceState && token === sessionToken) throw error
         }
@@ -100,18 +88,20 @@ else app.whenReady().then(async () => {
   const wc = win.webContents
   const trusted = frame => !win.isDestroyed() && frame && frame === wc.mainFrame && frame.url === page
   const stopChat = setupChat({ ipcMain, wc, trusted, api, token: () => sessionToken, request })
-  const shortcut = micShortcut(globalShortcut, key => {
-    if (!wc.isDestroyed() && trusted(wc.mainFrame)) wc.send('voice:toggle-mic', key)
+  const shortcut = () => micShortcut(globalShortcut, key => {
+    if (!wc.isDestroyed() && trusted(wc.mainFrame)) wc.send('voice:toggle', key)
   })
-  ipcMain.handle('voice:shortcut', (event, key) => {
-    if (!trusted(event.senderFrame)) return false
-    return shortcut.bind(key)
+  const shortcuts = { mic: shortcut(), headphones: shortcut() }
+  ipcMain.handle('voice:shortcut', (event, key, action) => {
+    if (!trusted(event.senderFrame) || (action !== 'mic' && action !== 'headphones')) return false
+    return shortcuts[action].bind(key)
   })
-  wc.on('did-start-loading', shortcut.clear)
-  wc.on('render-process-gone', shortcut.clear)
-  wc.on('destroyed', shortcut.clear)
-  app.on('will-quit', shortcut.clear)
-  require('./pip.cjs').setupPip(wc,trusted)
+  const clearShortcuts = () => { for (const item of Object.values(shortcuts)) item.clear() }
+  wc.on('did-start-loading', clearShortcuts)
+  wc.on('render-process-gone', clearShortcuts)
+  wc.on('destroyed', clearShortcuts)
+  app.on('will-quit', clearShortcuts)
+  require('./pip.cjs').setupPip(wc,trusted,ipcMain)
   wc.on('will-navigate', event => event.preventDefault())
   const ses = session.defaultSession
   ses.webRequest.onBeforeRequest({ urls: ['https://*/*', 'wss://*/*', 'http://*/*', 'ws://*/*'] }, (details, cb) => {
@@ -189,23 +179,13 @@ else app.whenReady().then(async () => {
     sessionToken = data.session_token
     presenceState = { room: '', sharing: false, watching: [], microphone_muted: false, deafened: false }
     startPresenceHeartbeat()
-    let persistent = false
-    try { persistent = await persistSession(sessionToken) } catch { persistent = false }
-    if (!persistent) {
-      await fs.promises.rm(sessionFile, { force: true })
-      await fs.promises.rm(sessionFile + '.tmp', { force: true })
-    }
+    const persistent = await sessionStore.save(sessionToken)
     return { user: data.user, persistent }
   })
   ipcMain.handle('auth:restore', async event => {
-    if (!trusted(event.senderFrame) || !await sessionStorageAvailable()) return null
-    let token = ''
-    try {
-      const encrypted = await fs.promises.readFile(sessionFile)
-      const decrypted = await safeStorage.decryptStringAsync(encrypted)
-      token = decrypted.result
-      if (typeof token !== 'string' || token.length < 40 || token.length > 64) throw Error('invalid_session')
-    } catch { await clearSession(); return null }
+    if (!trusted(event.senderFrame)) return null
+    const token = await sessionStore.read()
+    if (!token) return null
     try {
       const user = await currentUser(token)
       sessionToken = token
@@ -213,7 +193,7 @@ else app.whenReady().then(async () => {
       startPresenceHeartbeat()
       return user
     } catch (error) {
-      if (error instanceof Error && error.message.includes('401')) { await clearSession(); return null }
+      if (error instanceof Error && error.message === 'HTTP 401') { await clearSession(); return null }
       throw error
     }
   })

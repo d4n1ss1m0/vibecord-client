@@ -7,7 +7,7 @@ const ts = require('typescript')
 const { readFileSync } = require('node:fs')
 const { runInNewContext } = require('node:vm')
 
-test('tray prompts once, restores a hidden window and lets explicit quit finish', async()=>{
+test('tray hides immediately without prompting, restores a hidden window and lets explicit quit finish', async()=>{
   const app = new EventEmitter(), win = new EventEmitter()
   let tray, menu, prompts=0, hidden=0, focused=0, prevented=0, destroyed=false
   app.quit=()=>{ app.emit('before-quit'); win.emit('close',event); app.emit('will-quit') }
@@ -25,12 +25,12 @@ test('tray prompts once, restores a hidden window and lets explicit quit finish'
   const event={preventDefault(){prevented++}}
   const close=()=>win.listeners('close')[0](event)
   await close()
-  assert.equal(hidden,0)
+  assert.equal(hidden,1)
   await close()
   tray.emit('click')
   await close()
   app.emit('second-instance')
-  assert.deepEqual([prompts,hidden,focused,prevented],[2,2,2,3])
+  assert.deepEqual([prompts,hidden,focused,prevented],[0,3,2,3])
   menu.at(-1).click()
   assert.ok(destroyed)
   assert.equal(prevented,3)
@@ -45,18 +45,29 @@ test('inaccessible tray leaves standard close behavior intact',()=>{
 test('only allow the trusted local viewer to open a single blank PiP window',()=>{
   const wc = new EventEmitter()
   wc.setWindowOpenHandler=fn=>wc.open=fn
-  setupPip(wc,frame=>frame==='trusted')
+  let fullscreen, full=false
+  setupPip(wc,frame=>frame==='trusted',{handle:(_,fn)=>fullscreen=fn})
   const target={url:'about:blank',frameName:'vibecord-pip'}
   assert.equal(wc.open(target).action,'deny')
   wc.mainFrame='trusted'
   assert.equal(wc.open({...target,url:'https://example.org'}).action,'deny')
   assert.equal(wc.open({...target,frameName:'other'}).action,'deny')
-  assert.ok(wc.open(target).overrideBrowserWindowOptions.alwaysOnTop)
+  const options=wc.open(target).overrideBrowserWindowOptions
+  assert.ok(options.alwaysOnTop && options.fullscreenable)
+  assert.equal(options.frame,false)
   const child=new EventEmitter()
   let closed=false
-  Object.assign(child,{setMenu(){},setAlwaysOnTop(){},isDestroyed:()=>closed,destroy(){closed=true},
+  Object.assign(child,{isFullScreen:()=>full,setFullScreen:v=>full=v,setMenu(){},setAlwaysOnTop(){},isDestroyed:()=>closed,destroy(){closed=true},
     webContents:Object.assign(new EventEmitter(),{setWindowOpenHandler(fn){this.open=fn}})})
   wc.emit('did-create-window',child)
+  const event={senderFrame:'trusted'}
+  assert.throws(()=>fullscreen({},'toggle'),/pip_unavailable/)
+  assert.throws(()=>fullscreen(event,'invalid'),/invalid_action/)
+  assert.equal(fullscreen(event,'toggle'),true)
+  assert.equal(full,true)
+  assert.equal(fullscreen(event,'escape'),true)
+  assert.equal(full,false)
+  assert.equal(fullscreen(event,'escape'),false)
   assert.equal(wc.open(target).action,'deny')
   assert.equal(child.webContents.open(target).action,'deny')
   wc.emit('render-process-gone')
@@ -67,10 +78,10 @@ test('PiP follows video only, switches owners and releases the window without st
   const api={}, popup=new EventTarget()
   let video, opens=0, releases=0
   Object.assign(popup,{closed:false,focus(){},close(){this.closed=true},
-    document:{createElement:()=>({style:{}}),body:{style:{},replaceChildren(v){video=v}}}})
+    document:{createElement:()=>Object.assign(new EventTarget(),{style:{setProperty(){}},setAttribute(){},append(){}}),body:{style:{},replaceChildren(v){video=v}}}})
   runInNewContext(ts.transpile(readFileSync(require.resolve('../src/pip.ts'),'utf8'),
     {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),{
-    exports:api,window:{open(){opens++;return popup}},MediaStream:class{constructor(tracks){this.tracks=tracks}}
+    exports:api,setTimeout,clearTimeout,window:{open(){opens++;return popup}},MediaStream:class{constructor(tracks){this.tracks=tracks}}
   })
   const track=()=>Object.assign(new EventTarget(),{kind:'video',readyState:'live'})
   const a=track(),b=track()

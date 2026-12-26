@@ -133,6 +133,9 @@ test('DM IPC validates peer and frame, and retains private channel on send', asy
   assert.deepEqual(calls[0],['/api/v1/chat/direct',{peer_id:peer},'test'])
   assert.equal(calls[1][0],'/api/v1/chat/channels?direct=1')
   assert.equal(calls[2][0],'/api/v1/chat/messages?channel=dm_abc')
+  const registered='_123456789-abcdefghijQ'
+  await handlers['chat:direct'](event,registered)
+  assert.deepEqual(calls[3],['/api/v1/chat/direct',{peer_id:registered},'test'])
 })
 
 test('direct chats retain unread counts during DND and are isolated across logins', async()=>{
@@ -171,4 +174,103 @@ test('direct chats retain unread counts during DND and are isolated across login
   old.set('general',{text:'late unmount'})
   assert.equal(chats.drafts.value.size,0)
   assert.equal(chats.directChannels.value.length,0)
+})
+test('large emoji accept combinations of server and Unicode emoji only',()=>{
+  const large=text=>api.emojiOnly(api.formatChat(text,{wave:'png'}))
+  for (const text of ['😀🔥','👨‍👩‍👧‍👦 👍🏿 🇧🇷','1️⃣ ❤️\n:wave:',':wave::wave:']) assert.ok(large(text),text)
+  for (const text of ['','  ','#','2','привет 👋','`😀`',':unknown:', '😎!']) assert.equal(large(text),false,text)
+})
+test('profile mentions match exact member logins and exclude punctuation, links and code',()=>{
+  const members=new Map([['bob.test','1'],['bob','2']])
+  const parts=api.formatChat('@Bob.Test. **@Bob** @unknown x@bob https://example.org/@bob `@bob`',{},members)
+  assert.deepEqual(Array.from(parts.filter(p=>p.username),p=>[p.text,p.username]),[['@Bob.Test','bob.test'],['@Bob','bob']])
+  assert.equal(parts[1].text,'.')
+})
+
+test('a registered peer rejected by 0.11.0 opens a new private channel after upgrade',async()=>{
+  const vue=require('vue')
+  const peer='_123456789-abcdefghijQ', id='dm_AAAAAAAAAAAAAAAAAAAAAA'
+  const handlers={}, event={senderFrame:1}, state={}
+  let upgraded=false, opened=false
+  setupChat({ipcMain:{handle:(k,v)=>handlers[k]=v,on(){}},wc:{on(){}},trusted:f=>f===1,token:()=>'session',
+    request:async(path,body)=>{
+      if(path==='/api/v1/chat/direct'){
+        assert.equal(body.peer_id,peer)
+        if(!upgraded)throw Error('HTTP 400 invalid_peer')
+        opened=true
+        return {id}
+      }
+      assert.equal(path,'/api/v1/chat/channels?direct=1')
+      return {channels:opened?[{id,kind:'dm',peer_id:peer,latest:'0',unread:0}]:[]}
+    }})
+  const chat={direct:target=>handlers['chat:direct'](event,target),channels:()=>handlers['chat:channels'](event),
+    subscribe:()=>()=>{},onOpen:()=>()=>{}}
+  const window={mediaSpike:{chat},addEventListener(){},removeEventListener(){}}
+  runInNewContext(ts.transpile(readFileSync(require.resolve('../src/channels.ts'),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),
+    {exports:state,require,window,localStorage:{getItem:()=>null},setInterval:()=>1,clearInterval(){}})
+  const account=vue.ref(null), visible=vue.ref(false)
+  const chats=state.useChannels(account,visible,()=>{},()=>true)
+  account.value={id:'me'}
+  await vue.nextTick()
+  await chats.openDirect(peer)
+  assert.match(chats.directError.value,/0\.11\.1/)
+  assert.equal(visible.value,false)
+  upgraded=true
+  await chats.openDirect(peer)
+  assert.equal(chats.directError.value,'')
+  assert.equal(chats.activeChat.value.id,id)
+  assert.equal(visible.value,true)
+})
+
+test('message changes and typing are authenticated, channel-scoped and strictly validated',async()=>{
+  const handlers={}, calls=[], event={senderFrame:1}, channel='dm_private'
+  setupChat({ipcMain:{handle:(k,v)=>handlers[k]=v,on(){}},wc:{on(){}},trusted:f=>f===1,token:()=>'session',request:(...args)=>calls.push(args)})
+  for (const action of ['chat:edit','chat:delete','chat:messages-list','chat:typing']) {
+    assert.throws(()=>handlers[action]({},channel),/unauthorized/)
+    assert.throws(()=>handlers[action](event,'general?other'),/invalid_channel/)
+  }
+  assert.throws(()=>handlers['chat:edit'](event,channel,'1','  '),/invalid_request/)
+  assert.throws(()=>handlers['chat:delete'](event,channel,'1/other'),/invalid_cursor/)
+  assert.throws(()=>handlers['chat:messages-list'](event,channel,Array(301).fill('1')),/invalid_request/)
+  assert.throws(()=>handlers['chat:typing'](event,channel,'draft'),/invalid_request/)
+  handlers['chat:edit'](event,channel,'1','edited')
+  handlers['chat:delete'](event,channel,'1')
+  handlers['chat:messages-list'](event,channel,['1','2'])
+  handlers['chat:typing'](event,channel,true)
+  assert.deepEqual(calls,[
+    ['/api/v1/chat/messages/1?channel=dm_private',{text:'edited'},'session','PATCH'],
+    ['/api/v1/chat/messages/1?channel=dm_private',undefined,'session','DELETE'],
+    ['/api/v1/chat/messages/list?channel=dm_private',{ids:['1','2']},'session'],
+    ['/api/v1/chat/typing?channel=dm_private',{active:true},'session','PUT']
+  ])
+})
+
+test('typing indicators isolate channels, throttle input and expire even when stop is lost', async()=>{
+  const vue=require('vue'),state={}, calls=[],timers=new Map()
+  let receive,finish,now=10000,serial=0
+  const chat={onTyping:cb=>{receive=cb;return ()=>{receive=null}},typing:async(...a)=>calls.push(a)}
+  runInNewContext(ts.transpile(readFileSync(require.resolve('../src/typing.ts'),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),
+    {exports:state,require:()=>({...vue,onMounted:fn=>fn(),onBeforeUnmount:fn=>finish=fn}),
+      window:{mediaSpike:{chat}},Date:{now:()=>now},setTimeout:(fn,ms)=>{timers.set(++serial,{fn,ms});return serial},clearTimeout:id=>timers.delete(id)})
+  const props=vue.reactive({visible:true,channel:{id:'dm_a',message_version:0},user:{id:'me'},members:[{id:'p',nickname:'Боб'},{id:'me',nickname:'Я'}]})
+  const typing=state.useTyping(props)
+  typing.input('one')
+  typing.input('two')
+  now+=2600
+  typing.input('three')
+  assert.deepEqual(calls,[['dm_a',true],['dm_a',true]])
+  receive({channel:'general',user_id:'p',active:true})
+  receive({channel:'dm_a',user_id:'me',active:true})
+  assert.equal(typing.label.value,'')
+  receive({channel:'dm_a',user_id:'p',active:true})
+  assert.equal(typing.label.value,'Боб печатает…')
+  Array.from(timers.values()).find(t=>t.ms===6000).fn()
+  assert.equal(typing.label.value,'')
+  props.visible=false
+  await vue.nextTick()
+  assert.deepEqual(calls.at(-1),['dm_a',false])
+  finish()
+  assert.equal(receive,null)
 })

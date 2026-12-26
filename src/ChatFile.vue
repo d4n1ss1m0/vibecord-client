@@ -48,13 +48,13 @@ onMounted(()=>{
   observer=new IntersectionObserver(entries=>{
     if(entries.at(-1)?.isIntersecting)void preview()
     else clear()
-  },{rootMargin:'200px'})
+  },{root:root.value.closest('.chat-history'),rootMargin:'200px'})
   observer.observe(root.value)
 })
 onBeforeUnmount(()=>{observer?.disconnect();clear();stop?.()})
 </script>
 <template>
-  <div ref="root" :class="inline ? 'chat-image' : 'file-card'">
+  <div ref="root" :style="inline && height ? {minHeight:height+'px'} : undefined" :class="inline ? 'chat-image' : 'file-card'">
     <template v-if="inline">
       <img v-if="url" :src="url" :alt="file.name" @load="loaded" @error="unavailable">
       <div v-else :style="{height:(height || 36)+'px'}" aria-hidden="true"></div>
@@ -72,7 +72,7 @@ onBeforeUnmount(()=>{observer?.disconnect();clear();stop?.()})
   </div>
 </template>
 <style scoped>
-.chat-image { position:relative; width:fit-content; max-width:min(100%,400px); margin-top:5px }
+.chat-image { position:relative; width:fit-content; min-width:1px; max-width:min(100%,400px); margin-top:5px }
 .chat-image img { display:block; max-width:100%; max-height:320px; border-radius:8px }
 .chat-image .save-image { position:absolute; top:6px; right:6px; display:grid; place-items:center; min-width:30px; height:30px; background:#101217cc; color:white; border-radius:8px; opacity:0; transition:opacity .12s; font-size:12px }
 .chat-image:hover .save-image,.save-image:focus-visible,.save-image:disabled { opacity:1 }

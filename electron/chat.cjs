@@ -1,4 +1,5 @@
 // Tickets and bearer credentials stay in the main process. Events only invalidate history.
+const { memberID } = require('./presence.cjs')
 function setupChat({ ipcMain, wc, trusted, api, token, request }) {
   let socket, retry, watchdog, generation = 0
   function stop() {
@@ -34,7 +35,15 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
         if (generation !== run || session !== token() || wc.isDestroyed() || !trusted(wc.mainFrame)) return
         let msg
         try { msg = JSON.parse(event.data) } catch { return }
-        if (msg.type === 'chat.sync' && msg.version === 1 && msg.payload?.channel === 'general') {
+        if (msg?.type === 'chat.typing' && msg.version === 1) {
+          const data = msg.payload
+          if (typeof data?.channel === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(data.channel) &&
+              typeof data.user_id === 'string' && memberID.test(data.user_id) && typeof data.active === 'boolean') {
+            reset()
+            wc.send('chat:typing', {channel:data.channel,user_id:data.user_id,active:data.active})
+          }
+        }
+        if (msg?.type === 'chat.sync' && msg.version === 1 && msg.payload?.channel === 'general') {
           reset()
           wc.send('chat:sync')
         }
@@ -71,7 +80,7 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
   })
   ipcMain.handle('chat:direct',async (event,peer)=>{
     authorize(event)
-    if(typeof peer!=='string'|| !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(peer))throw Error('invalid_peer')
+    if(typeof peer!=='string'|| !memberID.test(peer))throw Error('invalid_peer')
     return request('/api/v1/chat/direct',{peer_id:peer},token())
   })
   ipcMain.handle('chat:create',async (event,kind,name)=>{
@@ -123,6 +132,25 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     authorize(event,channel)
     if(typeof emoji!=='string'||!emoji||emoji.length>34||typeof active!=='boolean')throw Error('invalid_emoji')
     return request('/api/v1/chat/messages/'+messageId(id)+'/reaction?channel='+channel,{emoji,active},token(),'PUT')
+  })
+  ipcMain.handle('chat:edit', (event,channel,id,text)=>{
+    authorize(event,channel)
+    if(typeof text!=='string'||!text.trim()||[...text].length>2000)throw Error('invalid_request')
+    return request('/api/v1/chat/messages/'+messageId(id)+'?channel='+channel,{text},token(),'PATCH')
+  })
+  ipcMain.handle('chat:delete', (event,channel,id)=>{
+    authorize(event,channel)
+    return request('/api/v1/chat/messages/'+messageId(id)+'?channel='+channel,undefined,token(),'DELETE')
+  })
+  ipcMain.handle('chat:messages-list', (event,channel,ids)=>{
+    authorize(event,channel)
+    if(!Array.isArray(ids)||!ids.length||ids.length>300)throw Error('invalid_request')
+    return request('/api/v1/chat/messages/list?channel='+channel,{ids:ids.map(messageId)},token())
+  })
+  ipcMain.handle('chat:typing', (event,channel,active)=>{
+    authorize(event,channel)
+    if(typeof active!=='boolean')throw Error('invalid_request')
+    return request('/api/v1/chat/typing?channel='+channel,{active},token(),'PUT')
   })
   ipcMain.handle('chat:history', async (event, direction, cursor,channel='general') => {
     authorize(event,channel)

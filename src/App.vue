@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, watch, shallowRef, computed, onBeforeUnmount, onMounted } from 'vue'
 import { Room, RoomEvent, Track, RemoteAudioTrack, type RemoteTrack } from 'livekit-client'
+import { setMicGate, setGateThreshold, clampThreshold } from './mic-processing'
 import { captureApplicationAudio } from './application-audio'
 import { captureWindowsAudio } from './windows-audio'
 import { modes,statusLabels,statusOf,type Mode } from './status'
@@ -14,14 +15,16 @@ import Playback from './Playback.vue'
 import StreamViewer from './StreamViewer.vue'
 import { streamLayout } from './stream-layout'
 import { monitorSpeakers } from './speaking'
-import { useMicShortcut, defaultKey } from './mic-shortcut'
+import { useVoiceShortcuts } from './mic-shortcut'
 import VoiceButtons from './VoiceButtons.vue'
 import { cueLabels, playCue, silenceCue, type Cue } from './voice-feedback'
 import VoiceIcon from './VoiceIcon.vue'
-import { measure } from './metrics'
+import NetworkPanel from './NetworkPanel.vue'
+import MicTest from './MicTest.vue'
 
 const state = ref('Вне комнаты'), error = ref(''), notice = ref('')
 const authUser = ref<{id:string,username:string,nickname:string,role:'admin'|'member'} | null>(null)
+const retrySession = ref(false), sessionWarning = ref(false)
 const authReady = ref(false), authMode = ref<'login'|'register'>('login')
 const username = ref(''), nickname = ref(''), password = ref(''), inviteCode = ref('')
 const activeRoom = ref('')
@@ -48,7 +51,6 @@ async function refreshMonitors() {
   monitors.value = devices.filter(d => d.kind === 'audioinput' && !['default', 'communications'].includes(d.deviceId) && /\bmonitor\b|\.monitor$/i.test(d.label))
   if (!monitors.value.some(d => d.deviceId === monitorId.value)) monitorId.value = ''
 }
-const metrics = ref<string[]>([])
 const people = shallowRef<{ id: string, name: string, screen: boolean, watching: boolean, tracks: RemoteTrack[] }[]>([])
 const showMembers = ref(window.innerWidth > 900)
 const localVideo = shallowRef<MediaStreamTrack>()
@@ -101,30 +103,37 @@ const { directChannels,directError,openDirect,textChannels,availableScreens,acti
   createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels } =
   useChannels(authUser,chatOpen,()=>{if(!deaf.value)cue('message_notification')},()=>myPresence.value?.mode==='dnd')
 const offlineUsers=computed(()=>presenceUsers.value.filter(p=>!p.online && !onlineUsers.value.some(u=>u.id===p.id)))
+const settingsOpen = ref(false)
 const settingsDialog = ref<HTMLDialogElement>()
 const settingsPage = ref<'profile' | 'audio' | 'shortcuts' | 'sounds'>('audio')
-const { key: micKey, background, globalAllowed, keydown: pipKeydown, registered, recording, hint, finish, detected } = useMicShortcut(joined, () => {
+const { bindings, keydown: pipKeydown, cancel: cancelRecording } = useVoiceShortcuts(joined, () => {
   if (!deaf.value && !busy.value) void run(toggleMicrophone)
+}, () => {
+  if (!busy.value) void run(toggleDeaf)
 })
+const voiceBindings = reactive(bindings)
 function changePage(page: typeof settingsPage.value) {
-  finish()
+  cancelRecording()
   settingsPage.value = page
 }
 function editProfile() {
   profile.value=undefined
   changePage('profile')
   settingsDialog.value?.showModal()
+  settingsOpen.value = true
   navigator.mediaDevices.addEventListener('devicechange', refreshDevices)
 }
 function closeSettings() {
+  settingsOpen.value = false
   settingsPage.value='audio'
-  finish()
+  cancelRecording()
   settingsDialog.value?.close()
   navigator.mediaDevices.removeEventListener('devicechange', refreshDevices)
 }
 function openSettings() {
   changePage('audio')
   settingsDialog.value?.showModal()
+  settingsOpen.value = true
   navigator.mediaDevices.addEventListener('devicechange', refreshDevices)
   void refreshDevices()
 }
@@ -137,12 +146,21 @@ const selectedOutput = ref(localStorage.getItem('vibecord.audioOutput') ?? '')
 const noiseSuppression = ref(localStorage.getItem('vibecord.noiseSuppression') !== 'false')
 const echoCancellation = ref(localStorage.getItem('vibecord.echoCancellation') !== 'false')
 const outputVolume = ref(Math.max(0, Math.min(1, Number(localStorage.getItem('vibecord.outputVolume') ?? '1'))))
-function microphoneOptions() {
+const autoGainControl = ref(localStorage.getItem('vibecord.autoGainControl') === 'true')
+const micGate = ref(localStorage.getItem('vibecord.micGate') === 'true')
+const threshold = ref(clampThreshold(Number(localStorage.getItem('vibecord.micThreshold') ?? -48)))
+watch(threshold, value => {
+  localStorage.setItem('vibecord.micThreshold', String(value))
+  setGateThreshold(microphoneTrack(), value)
+})
+const processingBusy = ref(false)
+const micWarning = ref('')
+function microphoneProcessing() {
   return {
-    deviceId: selectedInput.value || undefined,
     noiseSuppression: noiseSuppression.value,
     echoCancellation: echoCancellation.value,
-    autoGainControl: true,
+    autoGainControl: autoGainControl.value,
+    voiceIsolation: false,
   }
 }
 async function refreshDevices() {
@@ -161,6 +179,7 @@ async function chooseInput(deviceId: string) {
   settingsError.value = ''
   try {
     if (room && mic.value && !await room.switchActiveDevice('audioinput', deviceId || 'default')) throw Error('input unavailable')
+    checkProcessing()
     selectedInput.value = deviceId
     localStorage.setItem('vibecord.audioInput', deviceId)
   } catch { settingsError.value = 'Не удалось переключить микрофон.' }
@@ -176,18 +195,41 @@ async function chooseOutput(deviceId: string) {
     localStorage.setItem('vibecord.audioOutput', deviceId)
   } catch { settingsError.value = 'Не удалось переключить устройство вывода. Проверь поддержку выбора выхода в этой системе.' }
 }
-async function updateMicrophoneProcessing() {
-  localStorage.setItem('vibecord.noiseSuppression', String(noiseSuppression.value))
-  localStorage.setItem('vibecord.echoCancellation', String(echoCancellation.value))
-  if (!room || !mic.value) return
-  try {
-    const track = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
-    await track?.mediaStreamTrack.applyConstraints({
-      noiseSuppression: noiseSuppression.value, echoCancellation: echoCancellation.value, autoGainControl: true
-    })
-  } catch {
-    settingsError.value = 'Не удалось применить обработку микрофона.'
+function microphoneTrack() {
+  return room?.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack
+}
+function checkProcessing() {
+  const actual = microphoneTrack()?.getSourceTrackSettings()
+  if (!actual) return
+  const mismatches = []
+  if (actual.noiseSuppression !== noiseSuppression.value) mismatches.push('шумоподавление')
+  if (actual.echoCancellation !== echoCancellation.value) mismatches.push('подавление эха')
+  if (actual.autoGainControl !== autoGainControl.value) mismatches.push('автоусиление')
+  micWarning.value = mismatches.length ? 'Система не подтвердила настройки — ' + mismatches.join(', ') + '.' : ''
+}
+async function configureMicrophone(update: boolean) {
+  const track = microphoneTrack()
+  if (!track) return
+  processingBusy.value = true
+  const gateFailed = () => {
+    if (track === microphoneTrack()) micWarning.value = 'Фильтр пауз недоступен. Микрофон работает без него.'
   }
+  try {
+    if (update) await track.applyConstraints(microphoneProcessing())
+    if (track !== microphoneTrack()) return
+    checkProcessing()
+    await setMicGate(track, micGate.value, gateFailed, threshold.value).catch(gateFailed)
+  } catch {
+    micWarning.value = 'Не удалось применить обработку. Выключи и снова включи микрофон.'
+  } finally {
+    processingBusy.value = false
+  }
+}
+async function updateMicrophoneProcessing(updateNative = true) {
+  for (const [key, value] of Object.entries({ noiseSuppression, echoCancellation, autoGainControl, micGate })) {
+    localStorage.setItem('vibecord.' + key, String(value.value))
+  }
+  await configureMicrophone(updateNative)
 }
 const profile = shallowRef<{id:string, anchor:HTMLElement}>()
 const profileMember = computed(() => {
@@ -291,7 +333,6 @@ const current = (id: string) => people.value.find(person => person.id === id)
 let room: Room | undefined
 let restoreMic = false
 let stopWindowAudio: (() => void) | undefined
-let timer: ReturnType<typeof setInterval> | undefined
 let presenceTimer: ReturnType<typeof setInterval> | undefined
 const watching = reactive(new Set<string>())
 watch(() => [activeRoom.value, sharing.value, mic.value, deaf.value, ...watching], () => {
@@ -348,7 +389,6 @@ function reset(r: Room) {
   if (joined.value) cue('user_leave')
   r.removeAllListeners()
   room = undefined
-  clearInterval(timer)
   localVideo.value = undefined
   preview.value = false
   watching.clear()
@@ -356,7 +396,6 @@ function reset(r: Room) {
   monitorId.value = ''
   joined.value = deaf.value = restoreMic = mic.value = sharing.value = systemAudio.value = false
   people.value = []
-  metrics.value = []
   sharingParticipant.value = ''
   state.value = 'Вне комнаты'
   activeRoom.value = ''
@@ -456,18 +495,6 @@ async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: 
     if (room !== r) return
     startSpeakers(r)
     cue('user_join')
-    let sampling = false
-    timer = setInterval(async () => {
-      if (sampling) return
-      sampling = true
-      try {
-        const jobs = [r.localParticipant, ...r.remoteParticipants.values()].flatMap(p =>
-          p.getTrackPublications().flatMap(pub => pub.track ?
-            [measure(p.identity + ' / ' + pub.source, pub.track, p === r.localParticipant)] : []))
-        const rows = await Promise.allSettled(jobs)
-        if (room === r) metrics.value = rows.flatMap(row => row.status === 'fulfilled' ? row.value : [])
-      } finally { sampling = false }
-    }, 2000)
   } catch (e) { await r.disconnect(); reset(r); throw e }
 }
 async function switchRoom(roomId: string) {
@@ -483,7 +510,8 @@ async function login() {
   authUser.value = result.user
   password.value = ''
   startPresence()
-  notice.value = result.persistent ? 'Вход выполнен. Сессия сохранится на этом устройстве.' : 'Вход выполнен. На этом устройстве нет доступного защищённого хранилища, поэтому после закрытия приложения потребуется войти снова.'
+  retrySession.value = false
+  sessionWarning.value = !result.persistent
 }
 async function register() {
   const login = username.value.trim().toLowerCase()
@@ -515,7 +543,10 @@ async function setMicrophone(enabled: boolean) {
   const participant = room?.localParticipant
   if (!participant) return
   if (enabled) {
-    await participant.setMicrophoneEnabled(true, microphoneOptions())
+    await participant.setMicrophoneEnabled(true, {
+      deviceId: selectedInput.value || undefined, channelCount: 1, ...microphoneProcessing(),
+    })
+    if (participant === room?.localParticipant) await configureMicrophone(false)
   } else {
     const track = participant.getTrackPublication(Track.Source.Microphone)?.track
     if (track) await participant.unpublishTrack(track, true)
@@ -682,10 +713,32 @@ const gridStyle = computed(() => {
     gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`
   }
 })
-function viewerNames(streamId: string) {
-  return presenceUsers.value.filter(person => person.online && person.room === activeRoom.value && person.watching?.includes(streamId)).map(person => person.nickname)
+function streamViewers(streamId: string) {
+  return presenceUsers.value.filter(person => person.id !== streamId && person.online &&
+    person.room === activeRoom.value && person.watching?.includes(streamId))
 }
-onMounted(async () => { try { authUser.value = await window.mediaSpike.auth.restore(); if (authUser.value) startPresence() } catch { notice.value = 'Не удалось проверить сохранённую сессию. Проверьте соединение и войдите повторно.' } finally { authReady.value = true } })
+const myViewers = computed(() => streamViewers(sharingParticipant.value))
+function viewerHint(viewers: Presence[]) {
+  return presenceListError.value ? 'Список зрителей недоступен' :
+    'Смотрят: ' + (viewers.map(person => person.nickname).join(', ') || 'пока никто')
+}
+async function restoreSession() {
+  authReady.value = false
+  retrySession.value = false
+  notice.value = error.value = ''
+  try {
+    authUser.value = await window.mediaSpike.auth.restore()
+    if (authUser.value) {
+      password.value = ''
+      startPresence()
+    }
+  } catch {
+    retrySession.value = true
+    notice.value = 'Не удалось восстановить сессию. Проверьте соединение и разблокируйте системное хранилище ключей.'
+  } finally { authReady.value = true }
+}
+onMounted(restoreSession)
+
 onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); void r.disconnect() } })
 </script>
 <template>
@@ -704,7 +757,9 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         <label class="field-label">Пароль<input v-model="password" class="text-input" type="password" :minlength="authMode === 'register' ? 12 : undefined" maxlength="128" required :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'"></label>
         <button class="primary-button" :disabled="busy">{{ busy ? 'Подождите…' : authMode === 'login' ? 'Войти' : 'Создать аккаунт' }} <span>↗</span></button>
         <button type="button" class="auth-switch" @click="authMode = authMode === 'login' ? 'register' : 'login'; error = ''">{{ authMode === 'login' ? 'Есть приглашение? Создать аккаунт' : 'Уже зарегистрирован? Войти' }}</button>
-        <p v-if="notice" class="join-description">{{ notice }}</p><p v-if="error" class="error-message" role="alert">{{ error }}</p>
+        <p v-if="notice" class="join-description">{{ notice }}</p>
+        <button v-if="retrySession && authMode==='login'" type="button" class="auth-switch" :disabled="busy" @click="restoreSession">Повторить вход без пароля</button>
+        <p v-if="error" class="error-message" role="alert">{{ error }}</p>
       </form>
     </template>
     <p v-else>Входим…</p>
@@ -748,15 +803,15 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         Трансляции
         <button v-if="publishers.length > 1 && watchedPeople.length < publishers.length" class="watch-all" @click="watchAll">Смотреть все</button>
       </p>
-      <button v-if="localVideo" class="channel-row stream-row" :class="{ selected: preview }" :aria-pressed="preview" @click="preview = chatOpen || !preview; chatOpen = false">
-        <VoiceIcon name="screen"/><span class="channel-name">{{ preview ? 'Скрыть просмотр' : 'Мой экран' }}</span><span class="live-tag">LIVE</span>
+      <button v-if="localVideo" class="channel-row stream-row" :class="{ selected: preview }" :aria-pressed="preview" :title="viewerHint(myViewers)" @click="preview = chatOpen || !preview; chatOpen = false">
+        <VoiceIcon name="screen"/><span class="channel-name">{{ preview ? 'Скрыть просмотр' : 'Мой экран' }}</span><span class="stream-viewers my-viewer-count"><VoiceIcon name="eye"/>{{ presenceListError ? '—' : myViewers.length }}</span><span class="live-tag">LIVE</span>
       </button>
-      <button v-for="person in publishers" :key="person.id" class="channel-row stream-row" :class="{ selected: watching.has(person.id) }" :aria-pressed="watching.has(person.id)" :title="`Смотрят: ${viewerNames(person.id).join(', ') || 'пока никто'}`" @click="if (!chatOpen || !watching.has(person.id)) view(person.id); chatOpen = false">
-        <VoiceIcon name="screen"/><span class="channel-name">{{ profiles.get(person.id)?.nickname ?? person.name }}</span><span class="stream-viewers">{{ watching.has(person.id) ? 'Смотрю' : viewerNames(person.id).length + ' зр.' }}</span><span class="live-tag">LIVE</span>
+      <button v-for="person in publishers" :key="person.id" class="channel-row stream-row" :class="{ selected: watching.has(person.id) }" :aria-pressed="watching.has(person.id)" :title="viewerHint(streamViewers(person.id))" @click="if (!chatOpen || !watching.has(person.id)) view(person.id); chatOpen = false">
+        <VoiceIcon name="screen"/><span class="channel-name">{{ profiles.get(person.id)?.nickname ?? person.name }}</span><span class="stream-viewers">{{ watching.has(person.id) ? 'Смотрю' : streamViewers(person.id).length + ' зр.' }}</span><span class="live-tag">LIVE</span>
       </button>
     </div>
     <div v-if="joined" class="call-status">
-      <VoiceIcon name="signal"/><div><strong>{{ state }}</strong>
+      <NetworkPanel v-if="room" :room="room" :reconnecting="state !== 'В комнате'"/><div><strong>{{ state }}</strong>
       <small>{{ sharing ? (systemAudio ? 'Эфир со звуком' : 'Эфир без звука') : availableScreens.find(c => c.id === activeRoom)?.name }}</small></div>
     </div>
     <footer class="profile-bar" :class="{ speaking: speakingSelf }"><button type="button" class="avatar self-avatar" title="Редактировать профиль" @click="editProfile"><AvatarFace :id="authUser.id" :name="authUser.nickname"/></button><button class="profile-name" popovertarget="status-panel" :title="'Изменить статус · '+statusLabels[statusOf(myPresence)]" aria-label="Изменить статус">
@@ -783,10 +838,11 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       </div>
       <button class="members-toggle" :aria-pressed="showMembers" title="Участники сообщества" @click="showMembers = !showMembers"><VoiceIcon name="members"/></button>
     </header>
+    <div v-if="sessionWarning" class="session-warning" role="status">Не удалось сохранить сессию в системном хранилище. После выхода из приложения понадобится пароль.<button aria-label="Скрыть предупреждение" @click="sessionWarning=false">×</button></div>
     <template v-for="person in people" :key="person.id">
       <Playback v-for="track in person.tracks.filter(t => t.source === Track.Source.Microphone)" :key="track.sid" :track="track" :deaf="deaf"/>
     </template>
-    <CommunityChat ref="chatPanel" :key="authUser.id+activeChat.id" :channel="activeChat" :drafts="drafts" :user="authUser" :members="presenceUsers" :visible="chatOpen" @changed="refreshChannels"/>
+    <CommunityChat ref="chatPanel" :key="authUser.id+activeChat.id" :channel="activeChat" :drafts="drafts" :user="authUser" :members="presenceUsers" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
     <div v-show="!chatOpen" class="stage-content" :class="{ calling: joined }">
       <div v-if="error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
       <p v-if="audioNotice" class="audio-warning global-audio-warning" role="status">{{ audioNotice }}</p>
@@ -795,8 +851,8 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       </template>
       <div v-else class="call-layout" :class="{ viewing: streamCount > 0 }">
         <div v-if="streamCount" ref="gridElement" class="streams-grid" :class="{ multiple: streamCount > 1 }" :style="gridStyle">
-          <StreamViewer @pip-key="pipKeydown" v-if="preview && localVideo" name="Мой экран" :local-video="localVideo" :tracks="[]" :viewers="viewerNames(sharingParticipant)" deaf @close="preview = false"/>
-          <StreamViewer @pip-key="pipKeydown" v-for="person in watchedPeople" :key="person.id" :name="profiles.get(person.id)?.nickname ?? person.name" :tracks="person.tracks" :viewers="viewerNames(person.id)" :deaf="deaf" @close="view(person.id)"/>
+          <StreamViewer @pip-key="pipKeydown" v-if="preview && localVideo" name="Мой экран" :local-video="localVideo" :tracks="[]" :viewers="myViewers" :viewer-error="!!presenceListError" deaf @close="preview = false"/>
+          <StreamViewer @pip-key="pipKeydown" v-for="person in watchedPeople" :key="person.id" :name="profiles.get(person.id)?.nickname ?? person.name" :tracks="person.tracks" :viewers="streamViewers(person.id)" :viewer-error="!!presenceListError" :deaf="deaf" @close="view(person.id)"/>
 
         </div>
         <div class="voice-tiles">
@@ -817,7 +873,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         </div>
       </div>
     </div>
-      <div v-if="joined" class="floating-controls"><VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/><button :class="{ casting: sharing }" :disabled="busy" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button><span></span><button class="leave-control" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button></div>
+      <div v-if="joined && !chatOpen" class="floating-controls"><VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/><button :class="{ casting: sharing }" :disabled="busy" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button><span></span><button class="leave-control" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button></div>
   </section>
   <aside v-if="showMembers" class="member-panel"><header><strong>Участники</strong><span class="member-total">{{ onlineUsers.length + offlineUsers.length }}</span></header><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><h3 v-if="onlineUsers.length">В сети · {{ onlineUsers.length }}</h3><button v-for="person in onlineUsers" :key="person.id" class="member-item" :class="{ speaking: memberSpeaking(person) }" aria-haspopup="dialog" @click="openProfile($event,person.id)">
       <span class="avatar" :class="person.id === authUser.id ? 'self-avatar' : 'remote-avatar'"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)" :title="statusLabels[statusOf(person)]"></i></span>
@@ -876,32 +932,40 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         <label class="prefs-volume">Громкость собеседников <output>{{ Math.round(outputVolume * 100) }}%</output>
           <input v-model.number="outputVolume" type="range" min="0" max="1" step="0.01" @input="updateOutputVolume">
         </label>
+        <h3>Чувствительность и проверка</h3>
+        <label class="prefs-toggle"><span>Активация по голосу<small>Фильтр пауз пропускает звук выше порога</small></span><input v-model="micGate" type="checkbox" role="switch" :disabled="processingBusy || busy" @change="updateMicrophoneProcessing(false)"></label>
+        <MicTest v-if="settingsOpen" v-model:threshold="threshold" :gate="micGate" :input="selectedInput" :output="selectedOutput" :processing="microphoneProcessing()" :deaf="deaf" :live="mic" :volume="outputVolume" :joined="joined"/>
         <h3>Обработка микрофона</h3>
-        <label class="prefs-toggle"><span>Шумоподавление<small>Снижает фоновый шум и стук клавиш</small></span><input v-model="noiseSuppression" type="checkbox" role="switch" @change="updateMicrophoneProcessing"></label>
-        <label class="prefs-toggle"><span>Подавление эха<small>Помогает при разговоре через колонки</small></span><input v-model="echoCancellation" type="checkbox" role="switch" @change="updateMicrophoneProcessing"></label>
+        <label class="prefs-toggle"><span>Шумоподавление<small>Снижает фоновый шум и стук клавиш</small></span><input v-model="noiseSuppression" type="checkbox" role="switch" :disabled="processingBusy || busy" @change="updateMicrophoneProcessing()"></label>
+        <label class="prefs-toggle"><span>Подавление эха<small>Помогает при разговоре через колонки</small></span><input v-model="echoCancellation" type="checkbox" role="switch" :disabled="processingBusy || busy" @change="updateMicrophoneProcessing()"></label>
+        <label class="prefs-toggle"><span>Автоусиление<small>Выравнивает громкость голоса, но может усилить фон</small></span><input v-model="autoGainControl" type="checkbox" role="switch" :disabled="processingBusy || busy" @change="updateMicrophoneProcessing()"></label>
+
+        <p v-if="mic && micWarning" class="error-message" role="alert">{{ micWarning }}</p>
         <p v-if="settingsError" class="error-message" role="alert">{{ settingsError }}</p>
       </section>
       <section v-else-if="settingsPage === 'shortcuts'">
         <h2>Горячие клавиши</h2>
-        <h3>Голосовая комната</h3>
-        <div class="binding"><span><VoiceIcon name="mic"/>Включить или выключить микрофон</span>
-          <button class="recorder" :aria-pressed="recording" @click="recording ? finish() : recording = true">
-            <template v-if="recording">Нажмите клавишу…</template>
-            <template v-else-if="micKey"><kbd v-for="part in micKey.split('+')" :key="part">{{ part === 'Control' ? 'Ctrl' : part }}</kbd></template>
-            <template v-else>Назначить</template>
-          </button>
+        <p>Нажмите на сочетание и задайте клавишу, например F8 или Alt + 2. Esc отменяет запись.</p>
+        <div v-for="item in voiceBindings" :key="item.action" class="voice-binding">
+          <div class="binding"><span><VoiceIcon :name="item.action"/>{{ item.action==='mic' ? 'Микрофон' : 'Наушники' }}</span>
+            <button class="recorder" :aria-label="item.action==='mic' ? 'Назначить клавишу микрофона' : 'Назначить клавишу наушников'"
+              :aria-pressed="item.recording" @click="item.recording ? item.finish() : (cancelRecording(), item.recording = true)">
+              <template v-if="item.recording">Нажмите клавишу…</template>
+              <template v-else-if="item.key"><kbd v-for="part in item.key.split('+')" :key="part">{{ part === 'Control' ? 'Ctrl' : part }}</kbd></template>
+              <template v-else>Назначить</template>
+            </button>
+          </div>
+          <p v-if="item.hint" role="alert" class="error-message">{{ item.hint }}</p>
+          <p v-if="item.detected && !item.recording" class="key-feedback" role="status">
+            {{ item.detected }} · {{ !joined ? 'Войдите в голосовую комнату' : busy ? 'Подождите…' : item.action==='headphones' ? (deaf ? 'Наушники выключены' : 'Наушники включены') : deaf ? 'Сначала включите наушники' : mic ? 'Микрофон включён' : 'Микрофон выключен' }}
+          </p>
+          <div class="binding-actions">
+            <button @click="cancelRecording(); item.finish(item.initial)">По умолчанию</button>
+            <button :disabled="!item.key" @click="cancelRecording(); item.finish('')">Убрать сочетание</button>
+          </div>
+          <label class="prefs-toggle"><span>Работать в фоне</span><input :checked="item.background && item.globalAllowed" @change="item.background=($event.target as HTMLInputElement).checked" :disabled="!item.globalAllowed" type="checkbox" role="switch"></label>
+          <p role="status">{{ !item.key ? 'Клавиша не назначена.' : !item.globalAllowed ? 'Буквы и цифры работают только в окне вне полей ввода.' : !item.background ? 'Работает в окне VibeCord во время звонка.' : !joined ? 'Проверим сочетание при входе в комнату.' : item.recording ? 'На время записи переключение отключено.' : item.registered ? 'Сочетание зарегистрировано в системе.' : 'Сочетание занято или недоступно. Оно работает только в окне VibeCord.' }}</p>
         </div>
-        <p role="status">{{ hint || (recording ? 'Esc — отменить запись' : 'Можно назначить одну клавишу, например F8, или сочетание, например Alt + 2.') }}</p>
-        <p v-if="detected && !recording" class="key-feedback" role="status">
-          {{ detected }} · {{ !joined ? 'Войдите в голосовую комнату' : deaf ? 'Сначала включите наушники' : busy ? 'Подождите…' : mic ? 'Микрофон включён' : 'Микрофон выключен' }}
-        </p>
-        <div class="binding-actions">
-          <button @click="finish(defaultKey)">По умолчанию</button>
-          <button :disabled="!micKey" @click="finish('')">Убрать сочетание</button>
-        </div>
-        <h3>Область действия</h3>
-        <label class="prefs-toggle"><span>Работать в фоне<small>Даже когда VibeCord свёрнут или открыта игра</small></span><input :checked="background && globalAllowed" @change="background=($event.target as HTMLInputElement).checked" :disabled="!globalAllowed" type="checkbox" role="switch"></label>
-        <p role="status">{{ !micKey ? 'Клавиша не назначена.' : !globalAllowed ? 'Отдельные буквы и цифры работают в окне вне полей ввода. Для фона выберите F1–F12, Insert или сочетание с Ctrl или Alt.' : !background ? 'Работает в окне VibeCord во время звонка.' : !joined ? 'Система проверит сочетание при входе в голосовую комнату.' : recording ? 'На время записи переключение отключено.' : registered ? 'Сочетание зарегистрировано в системе.' : 'Сочетание занято или недоступно. Оно работает только в окне VibeCord.' }}</p>
       </section>
       <section v-else>
         <h2>Уведомления</h2>
