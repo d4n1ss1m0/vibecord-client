@@ -1,6 +1,6 @@
 # Desktop media trial
 
-This client consumes backend contract 0.12.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After a temporary network or keyring failure, use **Повторить вход без пароля** to retry the saved session. Logout or an HTTP 401 during session validation clears the local token. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
+This client consumes backend contract 0.15.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After a temporary network or keyring failure, use **Повторить вход без пароля** to retry the saved session. Logout or an HTTP 401 during session validation clears the local token. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
 
 ## Install the desktop build
 
@@ -96,7 +96,9 @@ In **Горячие клавиши**, click the binding and press a single lette
 
 Chat hides the central call toolbar while keeping the sidebar voice controls available. Click a recognized @mention to open the member card. Messages containing only Unicode or server emoji use a larger size.
 
-Closing the main window hides it in the tray immediately without a confirmation dialog. Hiding keeps the current voice, microphone, sharing and viewing state. Reopen through the tray or by launching the same app profile again. Use **Выйти из VibeCord** in the tray menu to quit. If tray creation fails the close button exits normally. Linux desktop environments may require an indicator extension to display the tray.
+**Настройки → Автозапуск** controls per-user launch at desktop login. It is off by default. Automatic launches start hidden unless tray setup fails. A manual launch opens the window as usual. The Windows installer build uses the current user's login items. On Linux the client creates a managed `vibecord.desktop` in the XDG autostart directory pointing to the AppImage or extracted AppRun. Disable it before moving or removing the application, then enable it from the new location. Linux development mode uses the checkout's Electron binary and configured HTTPS origin. No session credentials are included in startup entries.
+
+Closing or minimizing the main window hides it in the tray immediately without a confirmation dialog. Hiding keeps the current voice, microphone, sharing and viewing state. Reopen through the tray or by launching the same app profile again. Use **Выйти из VibeCord** in the tray menu to quit. If tray creation fails the close button exits normally. Linux desktop environments may require an indicator extension to display the tray.
 
 Use **Картинка в картинке** next to fullscreen to float a shared screen or local preview. The resizable window reuses the active video track and leaves audio in the main viewer. Choosing a different broadcast replaces the floating video. Double-click the video or use the fullscreen button in the frameless window. Escape exits fullscreen first, then closes the floating window without unsubscribing. Viewer controls hide after two seconds of inactivity or immediately on blur. Ending the stream, closing the viewer or leaving the call closes its floating window. Always-on-top behavior depends on the window manager.
 
@@ -147,3 +149,27 @@ Click your name at the bottom left to set a saved status. Online automatically s
 ### Windows release branches
 
 A push to `release/client-v*` triggers **Windows installer** for the configured trial origin. The workflow compiles the native window audio helper, runs tests, verifies the Electron ZIP, and uploads the NSIS installer as **VibeCord-Windows-x64**. Manual dispatch accepts a custom HTTPS origin. Pull requests run compilation and tests only.
+
+## Private servers
+
+The left rail appears with API 0.13.0. Use **+** to create a server or redeem a server invitation after signing in. The shared home server contains every registered account. Click a server name to manage its appearance, issue invitations, view local roles or mute its notifications on this device. Owners can delegate admin rights. Only global account admins display the Developer badge. Category labels group channels by kind. Switching text channels across servers keeps the active LiveKit room until you explicitly join another voice channel or leave. DMs remain account-wide and use the home emoji palette.
+
+### Chat image viewer
+
+Click an inline attachment or an approved external image preview to fit it to the window. Click a detail to zoom 2.5× and drag to pan. A further click restores the fitted view. The wheel and buttons allow up to 6×. Escape, the close button and the backdrop dismiss the viewer. External previews still require an explicit load action. Attachments above the existing 16 MiB inline limit remain download-only.
+
+### Chat media gallery
+
+The gallery button in the chat header opens the current channel or DM history, newest first. Pictures and GIF attachments have separate grids. Other attachments appear under Files. Links, including direct image URLs, use the chat parser and open externally on request. The gallery never fetches external previews. Supported image attachments up to 16 MiB use the in-app viewer. Larger or unsupported images remain downloadable.
+
+On pre-0.14 servers, browsing scans up to four history pages per action. Search matches all words across the author, username, caption, filename or link, ignoring case. The optional date uses the local calendar day. Filters persist across tabs. On older servers, filtered searches scan up to 20 pages per action and stop once past the selected day. Results are shared across tabs until the gallery closes. Use the load button to continue through older messages. Reopen to include newly sent messages. On 0.14 and above, the gallery requests filtered pages directly from the search endpoint.
+
+### Message search
+
+Use the magnifier in the chat header. The default scope is the current server's text channels or just the current DM. Select a channel, author, media type and local date range or combine up to 20 words with `от:@alice`, `в:"общий чат"`, `с:25.12.2026`, `до:26.12.2026`, `есть:картинка` (also GIF, ссылка, файл). Both calendar dates are inclusive. Inline filters override the corresponding controls. Select a result to open its channel and highlight it. Requires API 0.14.0.
+
+### Developer panel (0.15.0)
+
+Global admins can open **Настройки → Developer** for aggregate activity, attachment quota, database size, free space, account invitation generation, server metadata and active sessions. Account controls include login timer reset, individual or bulk session revocation, suspension, reactivation and setting a replacement password. The latter three require the global admin's own password. Use a private channel to deliver a replacement password. Closing the panel clears the inputs. No credentials or invitation codes are saved by the panel.
+
+A single versioned announcement is distributed through channel sync, normally within 15 seconds. Users can dismiss it for the current client session. Older clients do not display it.

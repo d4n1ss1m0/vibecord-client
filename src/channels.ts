@@ -1,5 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import type { Channel, Member, Draft } from './chat'
+import type { Community, Channel, Member, Draft } from './chat'
 
 const api = window.mediaSpike.chat
 function directMessageError(error: unknown) {
@@ -15,12 +15,44 @@ function directMessageError(error: unknown) {
   return 'Не удалось связаться с сервером. Проверьте подключение.'
 }
 export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>void,quiet:()=>boolean) {
+  const announcement=ref<import('./developer').Notice>()
   const general:Channel={id:'general',name:'общий',kind:'text',latest:'0',unread:0,mentions:0}
   const defaults:Channel[]=[general,...[['lounge','Общий голос'],['games','Игры']].map(([id,name])=>({...general,id,name,kind:'voice' as const}))]
   const channels=ref(defaults)
-  const textChannels=computed(()=>channels.value.filter(c=>c.kind==='text'))
+  const servers=ref<Community[]>([])
+  const serverID=ref('home')
+  const mutedServers=ref<string[]>([])
+  const currentServer=computed(()=>servers.value.find(s=>s.id===serverID.value))
+  const canManage=computed(()=>currentServer.value ? currentServer.value.role!=='member' : user.value?.role==='admin')
+  const lastText=new Map<string,string>()
+  const serverOf=(c:Channel)=>c.server_id??'home'
+  const categorized=(kind:Channel['kind'])=>computed(()=>channels.value
+    .filter(c=>c.kind===kind && serverOf(c)===serverID.value)
+    .sort((a,b)=>(a.category??'').localeCompare(b.category??'','ru')))
+  const textChannels=categorized('text')
+  const allVoice=computed(()=>channels.value.filter(c=>c.kind==='voice'))
+  const unreadServers=computed(()=>{
+    const counts=new Map<string,number>()
+    for(const c of channels.value)if(c.kind==='text'&&c.unread)counts.set(serverOf(c),(counts.get(serverOf(c))??0)+c.unread)
+    return counts
+  })
+  function muteServer(id:string){
+    mutedServers.value=mutedServers.value.includes(id)?mutedServers.value.filter(key=>key!==id):[...mutedServers.value,id]
+    localStorage.setItem('vibecord.mutedServers.'+user.value?.id,JSON.stringify(mutedServers.value))
+  }
+  let pending=''
+  function selectServer(id:string){
+    if(!servers.value.some(s=>s.id===id))return
+    const text=channels.value.filter(c=>c.kind==='text' && serverOf(c)===id)
+    const target=text.find(c=>c.id===lastText.get(id))??text[0]
+    if(target)openChannel(target.id)
+  }
+  function serverChanged(id?:string){
+    pending=id??''
+    refresh()
+  }
   const directChannels=computed(()=>channels.value.filter(c=>c.kind==='dm').sort((a,b)=>b.latest.length-a.latest.length||b.latest.localeCompare(a.latest)))
-  const availableScreens=computed(()=>channels.value.filter(c=>c.kind==='voice'))
+  const availableScreens=categorized('voice')
   const selected=ref('general')
   const activeChat=computed(()=>channels.value.find(c=>c.kind!=='voice'&&c.id===selected.value)??general)
   const notifications=ref(localStorage.getItem('vibecord.notifications')!=='false')
@@ -28,7 +60,13 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
   const channelError=ref('')
   const drafts=ref(new Map<string,Draft>())
   function openChannel(id:string){
-    if(!channels.value.some(c=>c.id===id&&c.kind!=='voice'))return
+    const channel=channels.value.find(c=>c.id===id&&c.kind!=='voice')
+    if(!channel)return
+    pending=''
+    if(channel.kind==='text'){
+      serverID.value=serverOf(channel)
+      lastText.set(serverID.value,id)
+    }
     opening++
     selected.value=id
     open.value=true
@@ -59,6 +97,16 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
     drafts.value=new Map()
     selected.value='general'
     channels.value=defaults
+    servers.value=[]
+    announcement.value=undefined
+    serverID.value='home'
+    lastText.clear()
+    pending=''
+    mutedServers.value=[]
+    try{
+      const stored=JSON.parse(localStorage.getItem('vibecord.mutedServers.'+account?.id)??'[]')
+      if(Array.isArray(stored))mutedServers.value=stored.filter(v=>typeof v==='string')
+    }catch{}
     channelError.value=''
     open.value=false
     if(!account)return
@@ -70,13 +118,13 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
       try{
         do{
           again=false
-          const {channels:next}=await api.channels()
+          const {channels:next,servers:list,announcement:notice}=await api.channels()
           if(disposed)return
           // A list request started before opening a DM must never redirect its composer to general.
           const current=activeChat.value
           if(current.kind==='dm'&&!next.some(c=>c.id===current.id))next.push(current)
           for(const c of next){
-            if(initial||quiet()||c.kind==='voice'||!c.unread)continue
+            if((c.kind==='text'&&mutedServers.value.includes(serverOf(c)))||initial||quiet()||c.kind==='voice'||!c.unread)continue
             const prev=channels.value.find(old=>old.id===c.id)
             if(c.latest===prev?.latest||c.unread<=(prev?.unread??0))continue
             const ping=c.mentions>(prev?.mentions??0)
@@ -86,6 +134,9 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
           }
           initial=false
           channels.value=next
+          servers.value=list??[]
+          announcement.value=notice
+          if(pending)selectServer(pending)
           channelError.value=''
         }while(again)
       }catch{if(!disposed)channelError.value='Не удалось обновить каналы'}
@@ -106,11 +157,12 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
     })
   })
   const createDialog=ref<HTMLDialogElement>()
+  const category=ref('')
   const channelName=ref(''),createError=ref(''),creating=ref(false)
   const kind=ref<'text'|'voice'>('text')
   function newChannel(type:'text'|'voice'){
     kind.value=type
-    channelName.value=createError.value=''
+    category.value=channelName.value=createError.value=''
     createDialog.value?.showModal()
   }
   async function createChannel(){
@@ -118,7 +170,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
     creating.value=true
     const account=user.value
     try{
-      const c=await api.create(kind.value,channelName.value.trim())
+      const c=await api.create(kind.value,channelName.value.trim(),serverID.value,category.value.trim())
       if(account!==user.value)return
       if(!channels.value.some(item=>item.id===c.id)) channels.value=[...channels.value,c]
       if(c.kind==='text')openChannel(c.id)
@@ -128,6 +180,6 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
       createError.value=String(e).includes('409')?'Имя занято или достигнут лимит каналов.':'Не удалось создать канал. Проверьте права и подключение.'
     }finally{creating.value=false}
   }
-  return {directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
+  return {announcement,servers,serverID,serverChanged,currentServer,canManage,allVoice,category,selectServer,muteServer,mutedServers,unreadServers,directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
     createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels:()=>refresh()}
 }

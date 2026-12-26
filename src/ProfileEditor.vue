@@ -105,7 +105,7 @@ async function save() {
               <img v-if="avatar" :src="jpeg(avatar)" alt="">
               <template v-else>{{ Array.from(draft.nickname.trim())[0]?.toUpperCase() || '?' }}</template>
             </button>
-            <div><strong>{{ draft.nickname.trim() || user.nickname }}</strong><small>@{{ user.username }}</small></div>
+            <div><strong>{{ draft.nickname.trim() || user.nickname }} <span v-if="user.role==='admin'" class="developer-badge" title="Глобальный администратор VibeCord">Developer</span></strong><small>@{{ user.username }}</small></div>
           </div>
           <p v-if="draft.signature.trim()">{{ draft.signature }}</p>
         </div>

@@ -26,6 +26,10 @@ SectionEnd
 
 Section "Uninstall"
   SetShellVarContext current
+  SetRegView 64
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "VibeCord"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "VibeCord"
+  SetRegView lastused
   Delete "$SMPROGRAMS\VibeCord.lnk"
   !include "${CLEANUP}"
   Delete "$INSTDIR\Uninstall.exe"

@@ -295,6 +295,7 @@ button.member-live { cursor:pointer }
 .community-header .brand-v { display:grid; place-items:center; width:27px; height:27px; border-radius:9px; background:#92e7c2; color:#12332c; font:bold 17px system-ui }
 .stage-header { padding:0 16px; background:#101114 }
 .breadcrumb,.breadcrumb strong { font:600 14px system-ui }
+.stage-actions { display:flex; gap:5px; flex:none }
 .members-toggle { display:grid; place-items:center; width:32px; height:32px; border-radius:8px; background:transparent; color:#9fa3ae }
 .members-toggle:hover,.members-toggle[aria-pressed=true] { background:#292b31; color:white }
 .channel-scroll { padding:20px 9px }
@@ -514,7 +515,6 @@ button.member-live { cursor:pointer }
 .create-channel footer button { padding:9px 16px }
 .create-channel footer button:first-child { background:none; color:inherit }
 .file-card,.upload-row { display:flex; flex-direction:column; gap:6px; width:min(100%,400px); background:#22252d; border:1px solid #343841; padding:8px; border-radius:10px; margin-top:6px }
-.external-gif { display:block; border-radius:6px; max-width:100%; max-height:320px; object-fit:contain; align-self:flex-start }
 .file-card button,.upload-row { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:12px; color:#a3ebcd; font-size:13px }
 .file-card span,.upload-row span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .file-card small { flex:none; color:#b2b8c4 }
@@ -625,3 +625,19 @@ button.channel-member:hover,button.member-item:hover { background:#ffffff0b }
 .voice-binding .binding-actions { margin:10px 0 }
 .voice-binding .prefs-toggle { padding:10px 0 0 }
 .preferences .voice-binding p { margin:6px 0 0 }
+
+.app-shell.multi-server { grid-template-columns:60px clamp(222px,20vw,288px) minmax(0,1fr) }
+.app-shell.multi-server.with-members { grid-template-columns:60px clamp(222px,20vw,288px) minmax(0,1fr) clamp(210px,17vw,260px) }
+@media(max-width:900px){.app-shell.multi-server.with-members { grid-template-columns:60px 222px minmax(0,1fr) }}
+.server-header { width:100%; justify-content:space-between; color:#f3f5f9; text-align:left }
+.server-header strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.server-header:hover { background:#272930 }
+.server-banner { width:100%; aspect-ratio:4; object-fit:cover }
+.channel-category { padding:9px 9px 3px; font-size:11px; font-weight:650; color:#9fa8bd; overflow-wrap:anywhere }
+.developer-badge { display:inline-flex; vertical-align:middle; align-items:center; gap:4px; background:#39325c; border:1px solid #675aa1; border-radius:6px; padding:2px 6px; font:650 10px/1.35 system-ui; color:#ded6ff }
+.developer-badge::before { content:'</>'; font:bold 10px monospace; color:#b5a4ff }
+.preferences:has(.developer-panel) { width:min(990px,96vw) }
+.preferences-body:has(.developer-panel) { height:min(690px,92vh) }
+.developer-notice { display:flex; align-items:center; gap:12px; background:#203730; color:#b5edd6; padding:9px 16px; font-size:13px }
+.developer-notice span { overflow-wrap:anywhere; white-space:pre-wrap; max-height:84px; overflow:auto }
+.developer-notice button { margin-left:auto; background:transparent; color:inherit; font-size:18px }

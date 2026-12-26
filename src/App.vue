@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { ref, reactive, watch, shallowRef, computed, onBeforeUnmount, onMounted } from 'vue'
+import { nextTick, ref, reactive, watch, shallowRef, computed, onBeforeUnmount, onMounted } from 'vue'
 import { Room, RoomEvent, Track, RemoteAudioTrack, type RemoteTrack } from 'livekit-client'
 import { setMicGate, setGateThreshold, clampThreshold } from './mic-processing'
 import { captureApplicationAudio } from './application-audio'
 import { captureWindowsAudio } from './windows-audio'
 import { modes,statusLabels,statusOf,type Mode } from './status'
+import StartupSettings from './StartupSettings.vue'
+import DeveloperPanel from './DeveloperPanel.vue'
+import ServerRail from './ServerRail.vue'
 import { useChannels } from './channels'
 import AvatarFace from './AvatarFace.vue'
 import ProfileEditor from './ProfileEditor.vue'
@@ -19,6 +22,8 @@ import { useVoiceShortcuts } from './mic-shortcut'
 import VoiceButtons from './VoiceButtons.vue'
 import { cueLabels, playCue, silenceCue, type Cue } from './voice-feedback'
 import VoiceIcon from './VoiceIcon.vue'
+import MediaGallery from './MediaGallery.vue'
+import MessageSearch from './MessageSearch.vue'
 import NetworkPanel from './NetworkPanel.vue'
 import MicTest from './MicTest.vue'
 
@@ -99,13 +104,31 @@ const inviteOpen = ref(false)
 
 const chatOpen = ref(false)
 const chatPanel = ref<InstanceType<typeof CommunityChat>>()
-const { directChannels,directError,openDirect,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
+async function jumpToResult(channel:string,id:string){
+  openChannel(channel)
+  await nextTick()
+  if(activeChat.value.id===channel)await chatPanel.value?.jump(id)
+}
+const serverRail=ref<InstanceType<typeof ServerRail>>()
+const hiddenNotice=ref(-1)
+const { announcement,servers,currentServer,serverChanged,selectServer,canManage,allVoice,category,mutedServers,muteServer,unreadServers,directChannels,directError,openDirect,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
   createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels } =
   useChannels(authUser,chatOpen,()=>{if(!deaf.value)cue('message_notification')},()=>myPresence.value?.mode==='dnd')
 const offlineUsers=computed(()=>presenceUsers.value.filter(p=>!p.online && !onlineUsers.value.some(u=>u.id===p.id)))
 const settingsOpen = ref(false)
+const voiceServer=computed(()=>allVoice.value.find(c=>c.id===activeRoom.value)?.server_id??(activeRoom.value?'home':undefined))
+const callLabel=computed(()=>{
+  const channel=allVoice.value.find(c=>c.id===activeRoom.value)
+  const community=servers.value.find(s=>s.id===voiceServer.value)
+  return [community?.id!==currentServer.value?.id?community?.name:'', channel?.name].filter(Boolean).join(' · ')
+})
+const visibleMember=(person:{id:string})=>!currentServer.value||Object.hasOwn(currentServer.value.members,person.id)
+const serverMembers=computed(()=>presenceUsers.value.filter(visibleMember))
+const rosterOnline=computed(()=>onlineUsers.value.filter(visibleMember))
+const rosterOffline=computed(()=>offlineUsers.value.filter(visibleMember))
+const chatMembers=computed(()=>activeChat.value.kind==='dm'?presenceUsers.value.filter(p=>p.id===activeChat.value.peer_id||p.id===authUser.value?.id):serverMembers.value)
 const settingsDialog = ref<HTMLDialogElement>()
-const settingsPage = ref<'profile' | 'audio' | 'shortcuts' | 'sounds'>('audio')
+const settingsPage = ref<'profile' | 'audio' | 'shortcuts' | 'sounds' | 'developer' | 'startup'>('audio')
 const { bindings, keydown: pipKeydown, cancel: cancelRecording } = useVoiceShortcuts(joined, () => {
   if (!deaf.value && !busy.value) void run(toggleMicrophone)
 }, () => {
@@ -427,6 +450,11 @@ function startPresence() {
       presenceUsers.value = result.users
       presenceListError.value = ''
     } catch (e) {
+      if (authUser.value === user && /HTTP 401 unauthorized/.test(String(e))) {
+        await logout().catch(()=>{})
+        notice.value='Сеанс завершён. Войдите снова.'
+        return
+      }
       if (authUser.value === user) presenceListError.value = e instanceof Error ? e.message : 'ошибка списка участников'
     } finally { loading = false }
   }
@@ -529,8 +557,11 @@ async function register() {
 }
 async function logout() {
   closeSettings()
+  hiddenNotice.value=-1
+  inviteOpen.value=false
+  inviteCode.value=''
   stopPresence()
-  if (room) await room.disconnect()
+  if (room) await room.disconnect().catch(()=>{})
   try { await window.mediaSpike.auth.logout() }
   finally { authUser.value = null; password.value = ''; notice.value = 'Вы вышли из аккаунта.' }
 }
@@ -766,16 +797,24 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     <p class="join-footer">Медиаузел · vibe.musiq.su <i></i> Защищённое соединение</p>
   </div>
 </main>
-<main v-else class="app-shell" :class="{ 'with-members': showMembers }">
+<main v-else class="app-shell" :class="{ 'with-members': showMembers, 'multi-server':currentServer }">
+  <ServerRail v-if="currentServer" ref="serverRail" :current="currentServer" :servers="servers" :people="presenceUsers" :muted="mutedServers" :unread="unreadServers" :voice="voiceServer" @select="selectServer" @mute="muteServer" @changed="serverChanged" @account-invite="run(createInvite)"/>
   <aside class="channel-panel">
-    <header class="community-header"><span class="brand-v">V</span>Круг друзей</header>
+    <button v-if="currentServer" class="community-header server-header" title="Открыть настройки сервера" @click="serverRail?.manage()">
+      <strong>{{ currentServer.name }}</strong><span>⌄</span>
+    </button>
+    <header v-else class="community-header"><span class="brand-v">V</span>Круг друзей</header>
+    <img v-if="currentServer && serverRail?.art[currentServer.id]?.banner" class="server-banner" :src="'data:image/jpeg;base64,'+serverRail.art[currentServer.id].banner" alt="">
     <div class="channel-scroll">
-      <div class="section-label">Текстовые каналы<button v-if="authUser.role==='admin'" class="add-channel" title="Создать текстовый канал" @click="newChannel('text')">+</button></div>
+      <div class="section-label">Текстовые каналы<button v-if="canManage" class="add-channel" title="Создать текстовый канал" @click="newChannel('text')">+</button></div>
       <small v-if="channelError" class="channel-error">{{ channelError }}</small>
-      <button v-for="c in textChannels" :key="c.id" class="channel-row chat-channel" :class="{selected:chatOpen && activeChat.id===c.id,unread:c.unread}" @click="openChannel(c.id)">
+      <template v-for="(c,index) in textChannels" :key="c.id">
+      <div v-if="c.category && textChannels[index-1]?.category!==c.category" class="channel-category">{{ c.category }}</div>
+      <button class="channel-row chat-channel" :class="{selected:chatOpen && activeChat.id===c.id,unread:c.unread}" @click="openChannel(c.id)">
         <span class="hash">#</span><span class="channel-name">{{ c.name }}</span>
         <span v-if="c.unread" class="chat-badge" :class="{ping:c.mentions}" :title="'Непрочитанных: '+c.unread+' · Упоминаний: '+c.mentions">{{ c.mentions?'@ ':'' }}{{ c.unread }}</span>
       </button>
+      </template>
       <small v-if="directError" class="channel-error" role="alert">{{ directError }}</small>
       <div v-if="directChannels.length" class="section-label voice-label">Личные сообщения</div>
       <button v-for="c in directChannels" :key="c.id" class="channel-row direct-row" :class="{selected:chatOpen && activeChat.id===c.id,unread:c.unread}" @click="openChannel(c.id)">
@@ -783,8 +822,9 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         <span class="channel-name">{{ profiles.get(c.peer_id!)?.nickname ?? c.name }}</span>
         <span v-if="c.unread" class="chat-badge ping" :title="'Непрочитанных: '+c.unread">{{ c.unread }}</span>
       </button>
-      <div class="section-label voice-label">Голосовые каналы<button v-if="authUser.role==='admin'" class="add-channel" title="Создать голосовой канал" @click="newChannel('voice')">+</button></div>
-      <div v-for="channel in availableScreens" :key="channel.id" class="channel-entry">
+      <div class="section-label voice-label">Голосовые каналы<button v-if="canManage" class="add-channel" title="Создать голосовой канал" @click="newChannel('voice')">+</button></div>
+      <div v-for="(channel,index) in availableScreens" :key="channel.id" class="channel-entry">
+        <div v-if="channel.category && availableScreens[index-1]?.category!==channel.category" class="channel-category">{{ channel.category }}</div>
         <button class="channel-row" :class="{ selected: !chatOpen && activeRoom === channel.id }" :disabled="busy" @click="run(() => enterRoom(channel.id))">
           <span class="channel-icon"><VoiceIcon name="speaker"/></span><span class="channel-name">{{ channel.name }}</span><span v-if="roomUsers(channel.id).length" class="channel-count">{{ roomUsers(channel.id).length }}</span>
         </button>
@@ -812,7 +852,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     </div>
     <div v-if="joined" class="call-status">
       <NetworkPanel v-if="room" :room="room" :reconnecting="state !== 'В комнате'"/><div><strong>{{ state }}</strong>
-      <small>{{ sharing ? (systemAudio ? 'Эфир со звуком' : 'Эфир без звука') : availableScreens.find(c => c.id === activeRoom)?.name }}</small></div>
+      <small>{{ sharing ? (systemAudio ? 'Эфир со звуком' : 'Эфир без звука') : callLabel }}</small></div>
     </div>
     <footer class="profile-bar" :class="{ speaking: speakingSelf }"><button type="button" class="avatar self-avatar" title="Редактировать профиль" @click="editProfile"><AvatarFace :id="authUser.id" :name="authUser.nickname"/></button><button class="profile-name" popovertarget="status-panel" :title="'Изменить статус · '+statusLabels[statusOf(myPresence)]" aria-label="Изменить статус">
       <strong>{{ authUser?.nickname }}</strong><small><span class="online-dot" :data-status="ownOnline?statusOf(myPresence):'offline'"></span>{{ ownOnline ? statusLabels[statusOf(myPresence)] : 'Нет связи' }}</small>
@@ -833,21 +873,29 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         <button class="back-call" @click="chatOpen = false">{{ joined ? 'К звонку' : 'К обзору' }}</button>
       </div>
       <div v-else class="breadcrumb"><VoiceIcon :name="joined ? 'speaker' : 'members'"/>
-        <strong>{{ joined ? availableScreens.find(c => c.id === activeRoom)?.name : 'Обзор сообщества' }}</strong>
+        <strong>{{ joined ? callLabel : 'Обзор сообщества' }}</strong>
         <span v-if="joined">{{ people.length + 1 }}</span>
       </div>
-      <button class="members-toggle" :aria-pressed="showMembers" title="Участники сообщества" @click="showMembers = !showMembers"><VoiceIcon name="members"/></button>
+      <div class="stage-actions">
+        <MessageSearch v-if="chatOpen" :key="activeChat.id" :channel="activeChat" :channels="textChannels" :members="chatMembers" @jump="jumpToResult"/>
+        <MediaGallery v-if="chatOpen" :key="authUser.id+activeChat.id" :channel="activeChat"/>
+        <button class="members-toggle" :aria-pressed="showMembers" title="Участники сообщества" @click="showMembers = !showMembers"><VoiceIcon name="members"/></button>
+      </div>
     </header>
+    <div v-if="announcement?.body && hiddenNotice!==announcement.version" class="developer-notice" role="status">
+      <strong>VibeCord</strong><span>{{ announcement.body }}</span>
+      <button aria-label="Скрыть объявление" @click="hiddenNotice=announcement.version">×</button>
+    </div>
     <div v-if="sessionWarning" class="session-warning" role="status">Не удалось сохранить сессию в системном хранилище. После выхода из приложения понадобится пароль.<button aria-label="Скрыть предупреждение" @click="sessionWarning=false">×</button></div>
     <template v-for="person in people" :key="person.id">
       <Playback v-for="track in person.tracks.filter(t => t.source === Track.Source.Microphone)" :key="track.sid" :track="track" :deaf="deaf"/>
     </template>
-    <CommunityChat ref="chatPanel" :key="authUser.id+activeChat.id" :channel="activeChat" :drafts="drafts" :user="authUser" :members="presenceUsers" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
+    <CommunityChat ref="chatPanel" :key="authUser.id+activeChat.id" :channel="activeChat" :drafts="drafts" :user="authUser" :members="chatMembers" :can-manage="canManage" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
     <div v-show="!chatOpen" class="stage-content" :class="{ calling: joined }">
       <div v-if="error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
       <p v-if="audioNotice" class="audio-warning global-audio-warning" role="status">{{ audioNotice }}</p>
       <template v-if="!joined">
-        <div class="home-stage"><div class="home-welcome"><p class="eyebrow">КРУГ ДРУЗЕЙ</p><h1>Привет, {{ authUser?.nickname }}</h1><p>Ты в приложении. Выбери голосовую комнату, чтобы присоединиться к разговору.</p><details class="connection-options"><summary>Настройки соединения</summary><label class="check-label"><input v-model="relay" type="checkbox"> Подключаться через TURN</label></details></div><section class="home-section"><header><h2>Голосовые комнаты</h2><span>{{ availableScreens.length }}</span></header><div class="home-rooms"><button v-for="channel in availableScreens" :key="channel.id" class="home-room" :disabled="busy" @click="run(() => enterRoom(channel.id))"><span class="channel-icon">◉</span><div><strong>{{ channel.name }}</strong><small>{{ presenceUsers.filter(p => p.online && p.room === channel.id).length }} в комнате</small></div><b>↗</b></button></div></section><section class="home-section"><header><h2>Сейчас в VibeCord</h2><span>{{ presenceUsers.filter(p => p.online).length }} в сети</span></header><div class="home-presence"><div v-for="person in presenceUsers" :key="person.id" class="home-person"><div class="avatar" :class="person.online ? 'remote-avatar' : ''"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)" :title="statusLabels[statusOf(person)]" :class="person.online ? 'online-dot' : 'offline-dot'"></i></div><div><strong>{{ person.nickname }} <small>@{{ person.username }}</small></strong><p>{{ !person.online ? 'Не в сети' : person.sharing ? `Транслирует · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : person.room ? `В голосе · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : statusLabels[statusOf(person)] }}</p></div><span v-if="person.sharing" class="live-tag">LIVE</span></div><p v-if="!presenceUsers.length" class="empty-streams">Загружаем список участников…</p></div></section><button v-if="authUser?.role === 'admin'" class="home-invite" @click="run(createInvite)">＋ Создать приглашение</button></div>
+        <div class="home-stage"><div class="home-welcome"><p class="eyebrow">{{ currentServer?.name ?? 'Круг друзей' }}</p><h1>Привет, {{ authUser?.nickname }}</h1><p>Ты в приложении. Выбери голосовую комнату, чтобы присоединиться к разговору.</p><details class="connection-options"><summary>Настройки соединения</summary><label class="check-label"><input v-model="relay" type="checkbox"> Подключаться через TURN</label></details></div><section class="home-section"><header><h2>Голосовые комнаты</h2><span>{{ availableScreens.length }}</span></header><div class="home-rooms"><button v-for="channel in availableScreens" :key="channel.id" class="home-room" :disabled="busy" @click="run(() => enterRoom(channel.id))"><span class="channel-icon">◉</span><div><strong>{{ channel.name }}</strong><small>{{ presenceUsers.filter(p => p.online && p.room === channel.id).length }} в комнате</small></div><b>↗</b></button></div></section><section class="home-section"><header><h2>Сейчас в VibeCord</h2><span>{{ presenceUsers.filter(p => p.online).length }} в сети</span></header><div class="home-presence"><div v-for="person in serverMembers" :key="person.id" class="home-person"><div class="avatar" :class="person.online ? 'remote-avatar' : ''"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)" :title="statusLabels[statusOf(person)]" :class="person.online ? 'online-dot' : 'offline-dot'"></i></div><div><strong>{{ person.nickname }} <small>@{{ person.username }}</small></strong><p>{{ !person.online ? 'Не в сети' : person.sharing ? `Транслирует · ${allVoice.find(c => c.id === person.room)?.name ?? person.room}` : person.room ? `В голосе · ${allVoice.find(c => c.id === person.room)?.name ?? person.room}` : statusLabels[statusOf(person)] }}</p></div><span v-if="person.sharing" class="live-tag">LIVE</span></div><p v-if="!serverMembers.length" class="empty-streams">Загружаем список участников…</p></div></section><button v-if="authUser?.role === 'admin'" class="home-invite" @click="run(createInvite)">＋ Создать приглашение</button></div>
       </template>
       <div v-else class="call-layout" :class="{ viewing: streamCount > 0 }">
         <div v-if="streamCount" ref="gridElement" class="streams-grid" :class="{ multiple: streamCount > 1 }" :style="gridStyle">
@@ -875,29 +923,31 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     </div>
       <div v-if="joined && !chatOpen" class="floating-controls"><VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/><button :class="{ casting: sharing }" :disabled="busy" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button><span></span><button class="leave-control" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button></div>
   </section>
-  <aside v-if="showMembers" class="member-panel"><header><strong>Участники</strong><span class="member-total">{{ onlineUsers.length + offlineUsers.length }}</span></header><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><h3 v-if="onlineUsers.length">В сети · {{ onlineUsers.length }}</h3><button v-for="person in onlineUsers" :key="person.id" class="member-item" :class="{ speaking: memberSpeaking(person) }" aria-haspopup="dialog" @click="openProfile($event,person.id)">
+  <aside v-if="showMembers" class="member-panel"><header><strong>Участники</strong><span class="member-total">{{ rosterOnline.length + rosterOffline.length }}</span></header><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><h3 v-if="rosterOnline.length">В сети · {{ rosterOnline.length }}</h3><button v-for="person in rosterOnline" :key="person.id" class="member-item" :class="{ speaking: memberSpeaking(person) }" aria-haspopup="dialog" @click="openProfile($event,person.id)">
       <span class="avatar" :class="person.id === authUser.id ? 'self-avatar' : 'remote-avatar'"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)" :title="statusLabels[statusOf(person)]"></i></span>
       <span class="member-meta"><strong>{{ person.nickname }}</strong>
-        <small v-if="person.signature && !person.room">{{ person.signature }}</small><small v-else>{{ person.sharing ? `Транслирует · ${availableScreens.find(c => c.id === person.room)?.name ?? 'в комнате'}` : person.room ? `В голосе · ${availableScreens.find(c => c.id === person.room)?.name ?? person.room}` : statusLabels[statusOf(person)] }}</small>
+        <small v-if="person.signature && !person.room">{{ person.signature }}</small><small v-else>{{ person.sharing ? `Транслирует · ${allVoice.find(c => c.id === person.room)?.name ?? 'в комнате'}` : person.room ? `В голосе · ${allVoice.find(c => c.id === person.room)?.name ?? person.room}` : statusLabels[statusOf(person)] }}</small>
       </span>
       <span v-if="person.microphone_muted" class="audio-state-icon member-audio-icon" title="Микрофон выключен"><VoiceIcon name="micOff"/></span>
       <span v-if="person.deafened" class="audio-state-icon member-audio-icon" title="Наушники выключены"><VoiceIcon name="headphonesOff"/></span>
       <span v-if="person.sharing" class="member-live">LIVE</span>
     </button>
-    <h3 v-if="offlineUsers.length">Не в сети · {{ offlineUsers.length }}</h3>
-    <button v-for="person in offlineUsers" :key="person.id" class="member-item offline" aria-haspopup="dialog" @click="openProfile($event,person.id)">
+    <h3 v-if="rosterOffline.length">Не в сети · {{ rosterOffline.length }}</h3>
+    <button v-for="person in rosterOffline" :key="person.id" class="member-item offline" aria-haspopup="dialog" @click="openProfile($event,person.id)">
       <span class="avatar"><AvatarFace :id="person.id" :name="person.nickname"/><i class="offline-dot"></i></span>
       <span class="member-meta"><strong>{{ person.nickname }}</strong><small>@{{ person.username }}</small></span>
     </button></div>
   </aside>
   <MemberCard v-if="profile && profileMember" :key="profileMember.id" :anchor="profile.anchor" :person="profileMember"
-    :room-name="availableScreens.find(c => c.id === profileMember?.room)?.name ?? profileMember.room"
-    :can-mention="activeChat.kind!=='dm'||activeChat.peer_id===profileMember.id" :self="profileMember.id === authUser.id" :speaking="memberSpeaking(profileMember)" :audio="preference(profileVoiceId)"
+    :room-name="allVoice.find(c => c.id === profileMember?.room)?.name ?? profileMember.room"
+    :can-mention="chatMembers.some(p=>p.id===profileMember?.id)" :self="profileMember.id === authUser.id" :speaking="memberSpeaking(profileMember)" :audio="preference(profileVoiceId)"
     @change="changeVoice(profileVoiceId, $event)" @close="profile=undefined" @direct="directProfile" @mention="mentionProfile" @edit="editProfile"/>
   <dialog ref="createDialog" class="create-channel" @click.self="!creating && createDialog?.close()">
     <form @submit.prevent="createChannel">
       <h2>{{ kind==='text'?'Новый текстовый канал':'Новый голосовой канал' }}</h2>
       <label class="field-label">Название<input v-model="channelName" class="text-input" maxlength="48" autofocus required :placeholder="kind==='text'?'например, мемы':'например, Музыка'"></label>
+      <label v-if="currentServer" class="field-label">Категория<input v-model="category" class="text-input" maxlength="32" list="known-categories" placeholder="Без категории"></label>
+      <datalist id="known-categories"><option v-for="label in new Set([...textChannels,...availableScreens].map(c=>c.category).filter(Boolean))" :key="label" :value="label"/></datalist>
       <p v-if="createError" class="error-message">{{ createError }}</p>
       <footer><button type="button" :disabled="creating" @click="createDialog?.close()">Отмена</button><button class="primary-button" :disabled="creating||!channelName.trim()">Создать</button></footer>
     </form>
@@ -911,9 +961,13 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         <button :aria-current="settingsPage === 'audio'"  @click="changePage('audio')"><VoiceIcon name="mic"/>Голос и звук</button>
         <button :aria-current="settingsPage === 'shortcuts'" @click="changePage('shortcuts')"><VoiceIcon name="keyboard"/>Горячие клавиши</button>
         <button :aria-current="settingsPage === 'sounds'" @click="changePage('sounds')"><VoiceIcon name="speaker"/>Уведомления</button>
+        <button :aria-current="settingsPage==='startup'" @click="changePage('startup')"><VoiceIcon name="startup"/>Автозапуск</button>
+        <button v-if="authUser.role==='admin'" :aria-current="settingsPage==='developer'" @click="changePage('developer')"><VoiceIcon name="developer"/>Developer</button>
       </nav>
       <button class="prefs-close" aria-label="Закрыть настройки" title="Закрыть (Esc)" @click="closeSettings">×</button>
-      <ProfileEditor v-if="settingsPage === 'profile'" :user="authUser" @saved="applyProfile"/>
+      <StartupSettings v-if="settingsPage==='startup'"/>
+      <DeveloperPanel v-else-if="settingsPage==='developer' && authUser.role==='admin'" :me="authUser.id" @changed="refreshChannels"/>
+      <ProfileEditor v-else-if="settingsPage === 'profile'" :user="authUser" @saved="applyProfile"/>
       <section v-else-if="settingsPage === 'audio'">
         <h2>Голос и звук</h2>
         <h3>Устройства</h3>

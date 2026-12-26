@@ -1,18 +1,31 @@
 interface Window {
   mediaSpike: {
+    autostart(enabled?:boolean):Promise<boolean>
     pipFullscreen(action:'toggle'|'escape'):Promise<boolean>
     bindVoiceShortcut(key: string, action: 'mic'|'headphones'): Promise<boolean>
     onVoiceShortcut(callback: (key: string) => void): () => void
+    developer: {
+      overview():Promise<import('./developer').Dashboard>
+      action(input:import('./developer').Command):Promise<void>
+    }
+    servers: {
+      create(name:string):Promise<{id:string}>
+      join(code:string):Promise<{id:string}>
+      invite(id:string):Promise<{code:string}>
+      art(id:string):Promise<{icon:string|null,banner:string|null}>
+      admin(id:string,user:string,admin:boolean):Promise<void>
+      update(id:string,data:{name:string,icon?:string,banner?:string,version:number}):Promise<void>
+    }
     chat: {
       videoPreview(links:string[]):Promise<{service:string,title:string,author:string,image:string,href:string}|null>
       openLink(href:string):Promise<void>
-      emojis():Promise<import('./chat').Emojis>
-      addEmoji(name:string,image:string):Promise<void>
+      emojis(server?:string):Promise<import('./chat').Emojis>
+      addEmoji(name:string,image:string,server?:string):Promise<void>
       react(channel:string,id:string,emoji:string,active:boolean):Promise<void>
       reactions(channel:string,ids:string[]):Promise<{reactions:import('./chat').Reaction[]}>
       direct(peer:string):Promise<{id:string}>
-      channels():Promise<{channels:import('./chat').Channel[]}>
-      create(kind:'voice'|'text',name:string):Promise<import('./chat').Channel>
+      channels():Promise<{announcement?:import('./developer').Notice,servers?:import('./chat').Community[],channels:import('./chat').Channel[]}>
+      create(kind:'voice'|'text',name:string,server:string,category:string):Promise<import('./chat').Channel>
       read(channel:string,id:string):Promise<void>
       notify(channel:string,mention:boolean):Promise<void>
       onOpen(cb:(id:string)=>void):()=>void
@@ -25,6 +38,7 @@ interface Window {
       messages(channel:string,ids:string[]): Promise<{messages:import('./chat').Message[]}>
       typing(channel:string,active:boolean): Promise<void>
       onTyping(cb:(data:{channel:string,user_id:string,active:boolean})=>void):()=>void
+      search(input:import('./search').SearchRequest): Promise<{messages:import('./chat').Message[], more:boolean}>
       history(direction:'before'|'after', cursor:string,channel:string): Promise<{messages:import('./chat').Message[], more:boolean}>
       send(id:string,text:string,channel:string,reply?:string): Promise<import('./chat').Message>
       subscribe(callback:()=>void): ()=>void

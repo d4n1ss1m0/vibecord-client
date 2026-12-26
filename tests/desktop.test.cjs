@@ -31,6 +31,15 @@ test('tray hides immediately without prompting, restores a hidden window and let
   await close()
   app.emit('second-instance')
   assert.deepEqual([prompts,hidden,focused,prevented],[0,3,2,3])
+  let minimized=true
+  win.isMinimized=()=>minimized
+  win.restore=()=>{minimized=false}
+  win.emit('minimize')
+  assert.deepEqual([prompts,hidden,prevented],[0,4,3])
+  menu[0].click()
+  assert.equal(minimized,false)
+  assert.equal(focused,3)
+  assert.equal(menu.at(-1).label,'Выйти из VibeCord')
   menu.at(-1).click()
   assert.ok(destroyed)
   assert.equal(prevented,3)
@@ -40,6 +49,7 @@ test('inaccessible tray leaves standard close behavior intact',()=>{
   const win=new EventEmitter()
   setupTray({app:new EventEmitter(),nativeImage:{createFromPath:()=>({isEmpty:()=>true})}},win,'')
   assert.equal(win.listenerCount('close'),0)
+  assert.equal(win.listenerCount('minimize'),0)
 })
 
 test('only allow the trusted local viewer to open a single blank PiP window',()=>{

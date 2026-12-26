@@ -131,7 +131,7 @@ test('DM IPC validates peer and frame, and retains private channel on send', asy
   await handlers['chat:channels'](event)
   await handlers['chat:send'](event,peer,'private','dm_abc')
   assert.deepEqual(calls[0],['/api/v1/chat/direct',{peer_id:peer},'test'])
-  assert.equal(calls[1][0],'/api/v1/chat/channels?direct=1')
+  assert.equal(calls[1][0],'/api/v1/chat/channels?direct=1&servers=1')
   assert.equal(calls[2][0],'/api/v1/chat/messages?channel=dm_abc')
   const registered='_123456789-abcdefghijQ'
   await handlers['chat:direct'](event,registered)
@@ -200,7 +200,7 @@ test('a registered peer rejected by 0.11.0 opens a new private channel after upg
         opened=true
         return {id}
       }
-      assert.equal(path,'/api/v1/chat/channels?direct=1')
+      assert.equal(path,'/api/v1/chat/channels?direct=1&servers=1')
       return {channels:opened?[{id,kind:'dm',peer_id:peer,latest:'0',unread:0}]:[]}
     }})
   const chat={direct:target=>handlers['chat:direct'](event,target),channels:()=>handlers['chat:channels'](event),
@@ -273,4 +273,42 @@ test('typing indicators isolate channels, throttle input and expire even when st
   assert.deepEqual(calls.at(-1),['dm_a',false])
   finish()
   assert.equal(receive,null)
+})
+
+test('gallery separates GIF, pictures and other attachments by detected type', () => {
+  const message = {id:'8',author:{nickname:'Пётр'},text:''}
+  for (const [type,kind] of [['image/png','pictures'],['image/webp','pictures'],['image/gif','gif'],['video/mp4','files'],['application/pdf','files']]) {
+    const file = {type,name:'test.gif'}
+    const entries = api.galleryEntries({...message,file})
+    assert.equal(entries.length,1)
+    assert.equal(entries[0].kind,kind)
+    assert.equal(entries[0].file,file)
+  }
+})
+
+test('gallery keeps captions with links, deduplicates targets and skips code and deleted messages', () => {
+  const message = {id:'9',author:{username:'bob'},file:{type:'image/jpeg'},
+    text:'[Сайт](https://example.org/a) https://example.org/a `https://hidden.org` https://example.org/b.gif'}
+  const entries = api.galleryEntries(message)
+  assert.deepEqual(Array.from(entries,e=>e.kind),['pictures','links','links'])
+  assert.deepEqual(Array.from(entries.slice(1),e=>e.href),['https://example.org/a','https://example.org/b.gif'])
+  assert.equal(api.galleryEntries({...message,deleted:true}).length,0)
+})
+
+test('gallery combines local calendar date with case-insensitive author, filename and caption terms', () => {
+  const created_at = new Date(2026, 3, 5, 0, 1).toISOString()
+  const [file, link] = api.galleryEntries({id:'1',author:{username:'test',nickname:'Борис'},created_at,
+    text:'Отчёт за год [Документ](https://example.org/doc)',file:{name:'notes.pdf',type:'application/pdf'}})
+  assert.ok(api.galleryFilter('  @Test ОТЧЁТ   notes БОРИС ', '2026-04-05')(file))
+  assert.ok(!api.galleryFilter('notes', '2026-04-04')(file))
+  assert.ok(api.galleryFilter('', '2026-04-05')(link))
+  assert.ok(api.galleryFilter('документ EXAMPLE.org', '')(link))
+  assert.ok(!api.galleryFilter('notes', '')(link))
+  assert.ok(!api.galleryFilter('notes missing', '')(file))
+})
+
+test('gallery URL searches distinguish multiple links in one message', () => {
+  const entries = api.galleryEntries({id:'2',author:{username:'alice'},created_at:new Date().toISOString(),
+    text:'https://example.org/one https://example.org/two'})
+  assert.equal(entries.filter(api.galleryFilter('/one','')).length,1)
 })

@@ -6,19 +6,32 @@ function listenerFor(name,callback) {
 }
 // Blank PiP windows inherit the opener's web preferences. Keep the bridge on the app page.
 if (location.protocol === 'file:') contextBridge.exposeInMainWorld('mediaSpike', {
+  autostart: enabled => ipcRenderer.invoke('app:autostart', enabled),
   pipFullscreen: action => ipcRenderer.invoke('pip:fullscreen', action),
   bindVoiceShortcut: (key,action) => ipcRenderer.invoke('voice:shortcut', key, action),
   onVoiceShortcut: callback => listenerFor('voice:toggle',callback),
+  developer: {
+    overview: () => ipcRenderer.invoke("developer:overview"),
+    action: input => ipcRenderer.invoke("developer:action",input)
+  },
+  servers: {
+    create: name=>ipcRenderer.invoke('servers:create',name),
+    join: code=>ipcRenderer.invoke('servers:join',code),
+    invite: id=>ipcRenderer.invoke('servers:invite',id),
+    art: id=>ipcRenderer.invoke('servers:art',id),
+    admin: (id,user,admin)=>ipcRenderer.invoke('servers:admin',id,user,admin),
+    update: (id,data)=>ipcRenderer.invoke('servers:update',id,data)
+  },
   chat: {
     videoPreview: links=>ipcRenderer.invoke('chat:video-preview',links),
     openLink: href=>ipcRenderer.invoke('chat:open-link',href),
-    emojis: ()=>ipcRenderer.invoke('chat:emojis'),
-    addEmoji: (name,image)=>ipcRenderer.invoke('chat:add-emoji',name,image),
+    emojis: server=>ipcRenderer.invoke('chat:emojis',server),
+    addEmoji: (name,image,server)=>ipcRenderer.invoke('chat:add-emoji',name,image,server),
     react: (channel,id,emoji,active)=>ipcRenderer.invoke('chat:react',channel,id,emoji,active),
     reactions: (channel,ids)=>ipcRenderer.invoke('chat:reactions',channel,ids),
     direct: peer=>ipcRenderer.invoke('chat:direct',peer),
     channels: ()=>ipcRenderer.invoke('chat:channels'),
-    create: (kind,name)=>ipcRenderer.invoke('chat:create',kind,name),
+    create: (kind,name,server,category)=>ipcRenderer.invoke('chat:create',kind,name,server,category),
     read: (channel,id)=>ipcRenderer.invoke('chat:read',channel,id),
     notify: (channel,mention)=>ipcRenderer.invoke('chat:notify',channel,mention),
     onOpen: cb=>listenerFor('chat:open',cb),
@@ -30,6 +43,7 @@ if (location.protocol === 'file:') contextBridge.exposeInMainWorld('mediaSpike',
     messages: (channel,ids)=>ipcRenderer.invoke('chat:messages-list',channel,ids),
     typing: (channel,active)=>ipcRenderer.invoke('chat:typing',channel,active),
     onTyping: cb=>listenerFor('chat:typing',cb),
+    search: input=>ipcRenderer.invoke('chat:search',input),
     history: (direction,cursor,channel)=>ipcRenderer.invoke('chat:history',direction,cursor,channel),
     send: (id,text,channel,reply)=>ipcRenderer.invoke('chat:send',id,text,channel,reply),
     subscribe: callback => {

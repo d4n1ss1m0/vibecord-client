@@ -73,20 +73,58 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) throw Error('invalid_link')
     await require('electron').shell.openExternal(url.href)
   })
+  const servers='/api/v1/chat/servers'
+  function serverID(id){
+    if(typeof id!=='string'|| !/^(home|s_[a-zA-Z0-9_-]{22})$/.test(id))throw Error('invalid_server')
+    return id
+  }
+  function scope(id='home'){return '?server='+serverID(id)}
+  function serverName(name){
+    if(typeof name!=='string'||!name.trim()||[...name.trim()].length>48)throw Error('invalid_name')
+    return name.trim()
+  }
+  ipcMain.handle('servers:create',(event,name)=>{
+    authorize(event)
+    return request(servers,{name:serverName(name)},token())
+  })
+  ipcMain.handle('servers:join',(event,code)=>{
+    authorize(event)
+    if(typeof code!=='string'|| !/^[a-zA-Z0-9_-]{32}$/.test(code))throw Error('invalid_invite')
+    return request(servers+'/join',{code},token())
+  })
+  ipcMain.handle('servers:invite',(event,id)=>{
+    authorize(event)
+    return request(servers+'/'+serverID(id)+'/invites',{},token())
+  })
+  ipcMain.handle('servers:art',(event,id)=>{
+    authorize(event)
+    return request(servers+'/'+serverID(id)+'/art',undefined,token(),'GET')
+  })
+  ipcMain.handle('servers:admin',(event,id,user,admin)=>{
+    authorize(event)
+    if(typeof user!=='string'||!memberID.test(user)||typeof admin!=='boolean')throw Error('invalid_member')
+    return request(servers+'/'+serverID(id)+'/members/'+user,{admin},token(),'PUT')
+  })
+  ipcMain.handle('servers:update',(event,id,{name,icon,banner,version})=>{
+    authorize(event)
+    if(!Number.isSafeInteger(version)||version<1||[icon,banner].some(v=>v!==undefined&&(typeof v!=='string'||v.length>524288)))throw Error('invalid_server')
+    return request(servers+'/'+serverID(id),{name:serverName(name),icon,banner,version},token(),'PATCH')
+  })
   const base='/api/v1/chat/channels'
   ipcMain.handle('chat:channels',async event=>{
     authorize(event)
-    return request(base+'?direct=1',undefined,token(),'GET')
+    return request(base+'?direct=1&servers=1',undefined,token(),'GET')
   })
   ipcMain.handle('chat:direct',async (event,peer)=>{
     authorize(event)
     if(typeof peer!=='string'|| !memberID.test(peer))throw Error('invalid_peer')
     return request('/api/v1/chat/direct',{peer_id:peer},token())
   })
-  ipcMain.handle('chat:create',async (event,kind,name)=>{
+  ipcMain.handle('chat:create',async (event,kind,name,server,category='')=>{
     authorize(event)
     if (!['text','voice'].includes(kind)||typeof name!=='string'||!name.trim()||[...name].length>48) throw Error('invalid_channel')
-    return request(base,{kind,name},token())
+    if(typeof category!=='string'||[...category].length>32)throw Error('invalid_category')
+    return request(base+scope(server),{kind,name,category:category||undefined},token())
   })
   ipcMain.handle('chat:read',async (event,channel,id)=>{
     authorize(event,channel)
@@ -114,14 +152,14 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     if (typeof id!=='string' || !/^[1-9]\d{0,18}$/.test(id)) throw Error('invalid_cursor')
     return id
   }
-  ipcMain.handle('chat:emojis',event=>{
+  ipcMain.handle('chat:emojis',(event,server)=>{
     authorize(event)
-    return request('/api/v1/chat/emojis',undefined,token(),'GET')
+    return request('/api/v1/chat/emojis'+scope(server),undefined,token(),'GET')
   })
-  ipcMain.handle('chat:add-emoji',(event,name,image)=>{
+  ipcMain.handle('chat:add-emoji',(event,name,image,server)=>{
     authorize(event)
     if(typeof name!=='string'||!/^[a-z0-9_]{2,32}$/.test(name)||typeof image!=='string'||image.length>44000)throw Error('invalid_emoji')
-    return request('/api/v1/chat/emojis',{name,image},token())
+    return request('/api/v1/chat/emojis'+scope(server),{name,image},token())
   })
   ipcMain.handle('chat:reactions',(event,channel,ids)=>{
     authorize(event,channel)
@@ -151,6 +189,20 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     authorize(event,channel)
     if(typeof active!=='boolean')throw Error('invalid_request')
     return request('/api/v1/chat/typing?channel='+channel,{active},token(),'PUT')
+  })
+  ipcMain.handle('chat:search', (event, input) => {
+    authorize(event)
+    if (!input || typeof input!=='object' || Array.isArray(input) ||
+        !!input.channel===!!input.server || typeof input.query!=='string' || [...input.query].length>200 ||
+        (input.before!==undefined && !/^[1-9]\d{0,18}$/.test(input.before)) ||
+        (input.kind && !['pictures','gif','links','files'].includes(input.kind)) ||
+        Object.keys(input).some(k=>!['server','channel','before','author','query','from','until','kind','gallery'].includes(k)
+          || (input[k]!==undefined && (k==='gallery'?typeof input[k]!=='boolean':typeof input[k]!=='string'||input[k].length>400)))) {
+      throw Error('invalid_request')
+    }
+    if (input.channel) authorize(event,input.channel)
+    if (input.server) serverID(input.server)
+    return request('/api/v1/chat/search',input,token())
   })
   ipcMain.handle('chat:history', async (event, direction, cursor,channel='general') => {
     authorize(event,channel)

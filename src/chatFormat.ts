@@ -81,3 +81,36 @@ export function emojiOnly(parts:Span[]){
   return parts.some(p=>p.text.trim()) && parts.every(p=>p.kind==='emoji' ||
     (p.kind==='text' && emojiSequence.test(p.text)))
 }
+
+export type GalleryKind = 'pictures' | 'gif' | 'links' | 'files'
+export type GalleryItem = {key:string, kind:GalleryKind, author:string, date:string, day:string, search:string, file?:Message['file'], href?:string}
+
+export function galleryDay(timestamp:string) {
+  const d = new Date(timestamp)
+  return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-')
+}
+
+export function galleryFilter(query:string, day:string) {
+  const terms = query.toLowerCase().trim().split(/\s+/)
+  return (item:GalleryItem) => (!day || item.day === day) && terms.every(term => item.search.includes(term))
+}
+
+export function galleryEntries(message:Message): GalleryItem[] {
+  if (message.deleted) return []
+  const items:GalleryItem[] = []
+  const author = message.author.nickname || message.author.username
+  const spans = formatChat(message.text || '')
+  const caption = spans.filter(span => !span.href).map(span => span.text).join(' ')
+  const meta = { author, date:message.created_at, day:galleryDay(message.created_at) }
+  const search = (value:string) => [author, '@'+message.author.username, caption, value].join(' ').toLowerCase()
+  const file = message.file
+  if (file) {
+    const mime = file.type.split(';')[0].trim().toLowerCase()
+    const kind = mime === 'image/gif' ? 'gif' : mime.startsWith('image/') ? 'pictures' : 'files'
+    items.push({...meta, key:message.id, kind, file, search:search(file.name)})
+  }
+  const links = new Map<string,string>()
+  for (const {href,text} of spans) if (href) links.set(href, (links.get(href) || '')+' '+text)
+  for (const [href,label] of links) items.push({...meta, key:message.id+':'+href, kind:'links', href, search:search(href+' '+label)})
+  return items
+}

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import ChatImage from './ChatImage.vue'
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import type { Attachment } from './chat'
-const props=defineProps<{file:Attachment}>()
+const props=defineProps<{file:Attachment,gallery?:boolean}>()
 const emit=defineEmits<{resize:[]}>()
 const root=ref<HTMLElement>()
 const url=ref('')
@@ -18,6 +19,11 @@ function loaded(event:Event){
   emit('resize')
 }
 const saving=ref(false), progress=ref(0), error=ref('')
+let viewing=false, nearby=false
+function setViewing(open:boolean){
+  viewing=open
+  if (!open && !nearby) clear()
+}
 let generation=0
 let observer:IntersectionObserver|undefined
 let stop:(()=>void)|undefined
@@ -46,17 +52,18 @@ async function save(){
 onMounted(()=>{
   if(!root.value || !inline.value)return
   observer=new IntersectionObserver(entries=>{
-    if(entries.at(-1)?.isIntersecting)void preview()
-    else clear()
-  },{root:root.value.closest('.chat-history'),rootMargin:'200px'})
+    nearby=!!entries.at(-1)?.isIntersecting
+    if(nearby && !url.value)void preview()
+    else if(!nearby && !viewing)clear()
+  },{root:root.value.closest('.chat-history, .gallery-scroll'),rootMargin:props.gallery?'0px':'200px'})
   observer.observe(root.value)
 })
 onBeforeUnmount(()=>{observer?.disconnect();clear();stop?.()})
 </script>
 <template>
-  <div ref="root" :style="inline && height ? {minHeight:height+'px'} : undefined" :class="inline ? 'chat-image' : 'file-card'">
+  <div ref="root" :style="inline && !gallery && height ? {minHeight:height+'px'} : undefined" :class="inline ? 'chat-image' : 'file-card'">
     <template v-if="inline">
-      <img v-if="url" :src="url" :alt="file.name" @load="loaded" @error="unavailable">
+      <ChatImage v-if="url" :src="url" :alt="file.name" @load="loaded" @error="unavailable" @viewing="setViewing"/>
       <div v-else :style="{height:(height || 36)+'px'}" aria-hidden="true"></div>
       <button v-if="url" class="save-image" :disabled="saving" @click="save" title="Сохранить изображение" :aria-label="'Сохранить '+file.name">
         <span v-if="saving">{{progress}}%</span>
@@ -73,7 +80,6 @@ onBeforeUnmount(()=>{observer?.disconnect();clear();stop?.()})
 </template>
 <style scoped>
 .chat-image { position:relative; width:fit-content; min-width:1px; max-width:min(100%,400px); margin-top:5px }
-.chat-image img { display:block; max-width:100%; max-height:320px; border-radius:8px }
 .chat-image .save-image { position:absolute; top:6px; right:6px; display:grid; place-items:center; min-width:30px; height:30px; background:#101217cc; color:white; border-radius:8px; opacity:0; transition:opacity .12s; font-size:12px }
 .chat-image:hover .save-image,.save-image:focus-visible,.save-image:disabled { opacity:1 }
 .chat-image small { display:block; color:#ffb48c }

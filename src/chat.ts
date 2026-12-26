@@ -3,7 +3,9 @@ export type Draft = {text:string,file?:File,reply?:Reply}
 export type Reaction = {message:string,emoji:string,users:string[]}
 export type Emojis = {standard:string[],custom:Record<string,string>}
 export type Member = {role?:string,id:string, username:string, nickname:string}
-export type Channel = {message_version?:number,reaction_version?:number,emoji_count?:number,id:string,peer_id?:string,kind:'voice'|'text'|'dm',name:string,latest:string,unread:number,mentions:number}
+export type ServerRole = 'owner'|'admin'|'member'
+export type Community = {id:string,name:string,version:number,art:boolean,role:ServerRole,members:Record<string,ServerRole>}
+export type Channel = {server_id?:string,category?:string,message_version?:number,reaction_version?:number,emoji_count?:number,id:string,peer_id?:string,kind:'voice'|'text'|'dm',name:string,latest:string,unread:number,mentions:number}
 export type Attachment = {id:string,name:string,size:number,type:string,sha256:string}
 export type Message = {edited_at?:string,deleted?:boolean,reply?:Reply,channel:string,file?:Attachment,id:string, client_id:string, author:Member, text:string, mentions:string[], created_at:string}
 

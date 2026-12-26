@@ -22,7 +22,7 @@ test('Electron grants interactive fullscreen to the local viewer only', async ()
     dialog: { showErrorBox() {}, showMessageBox: async () => ({ response: 0 }) },
   }
   runInNewContext(readFileSync(path.join(dir, 'main.cjs'), 'utf8'), {
-    __dirname: dir, URL, process: { env: { MEDIA_ORIGIN: 'https://test.example' } },
+    __dirname: dir, URL, process: { argv: [], env: { MEDIA_ORIGIN: 'https://test.example' } },
     require: id => id === 'electron' ? electron : require(id.startsWith('.') ? path.join(dir, id) : id)
   })
   await new Promise(resolve => setImmediate(resolve))

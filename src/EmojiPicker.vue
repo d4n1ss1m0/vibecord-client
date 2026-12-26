@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {nextTick,ref} from 'vue'
 import type {Emojis} from './chat'
-defineProps<{catalog:Emojis,admin:boolean}>()
+const props=defineProps<{server?:string,catalog:Emojis,admin:boolean}>()
 const emit=defineEmits<{pick:[token:string,message:string],added:[]}>()
 const panel=ref<HTMLElement>()
 const target=ref('')
@@ -45,7 +45,7 @@ async function add(){
   if(!image.value || busy.value || !/^[a-z0-9_]{2,32}$/.test(name.value))return
   busy.value=true
   try{
-    await window.mediaSpike.chat.addEmoji(name.value,image.value)
+    await window.mediaSpike.chat.addEmoji(name.value,image.value,props.server)
     emit('added')
     name.value=image.value=error.value=''
     editing.value=false

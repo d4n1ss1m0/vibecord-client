@@ -9,7 +9,7 @@ import { continued } from './chatFormat'
 import ChatFile from './ChatFile.vue'
 import VoiceIcon from './VoiceIcon.vue'
 
-const props = defineProps<{ user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,Draft> }>()
+const props = defineProps<{ canManage:boolean, user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,Draft> }>()
 const emit = defineEmits<{ changed:[], profile:[event:MouseEvent,id:string] }>()
 const memberIDs=computed(()=>new Map(props.members.map(p=>[p.username.toLowerCase(),p.id])))
 function showMention(event:MouseEvent,username:string){
@@ -81,7 +81,7 @@ function interactionsAvailable(){
 async function syncEmoji(){
   const run=++emojiRun
   try{
-    const data=await window.mediaSpike.chat.emojis()
+    const data=await window.mediaSpike.chat.emojis(props.channel.server_id)
     if(!disposed && run===emojiRun){catalog.value=data;retryEmoji=false}
   }catch{ if(run===emojiRun)retryEmoji=true }
 }
@@ -295,7 +295,7 @@ async function refresh() {
       }
       loading.value = false
       await nextTick()
-      if (follow && props.visible && batch.length) bottom()
+      if (follow && !archive.value && props.visible && batch.length) bottom()
       else mark()
     } while (again && !disposed)
   } catch(e) { if (!disposed) failure.value = errorText(e) }
@@ -403,7 +403,7 @@ async function mention(person:Member) {
   input.value?.setSelectionRange(left.length,left.length)
   caret.value = left.length
 }
-defineExpose({ mention })
+defineExpose({ mention, jump })
 function keydown(e:KeyboardEvent) {
   if (e.isComposing) return
   if (e.repeat && e.key === 'Enter') { e.preventDefault(); return }
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
       <progress v-if="sending" max="100" :value="progress"></progress>
       <button v-else title="Убрать файл" @click="file=undefined">×</button>
     </div>
-    <EmojiPicker ref="emojiPanel" :catalog="catalog" :admin="user.role==='admin' && props.channel.emoji_count!==undefined" @pick="pickEmoji" @added="syncEmoji(); emit('changed')"/>
+    <EmojiPicker ref="emojiPanel" :catalog="catalog" :server="props.channel.server_id" :admin="canManage && props.channel.kind!=='dm' && props.channel.emoji_count!==undefined" @pick="pickEmoji" @added="syncEmoji(); emit('changed')"/>
     <div v-if="interactionError" role="alert" class="chat-alert">{{interactionError}} <button @click="interactionError=''">Закрыть</button></div>
     <div v-if="reply" class="reply-bar">
       <VoiceIcon name="reply"/><b>Ответ для {{reply.author}}</b><span>{{reply.text}}</span>

@@ -30,10 +30,13 @@ function setupTray({app, Tray, Menu, nativeImage}, win, icon) {
     return
   }
   win.on('query-session-end', () => { quitting = true })
-  win.on('close', event => {
+  function hideInTray(event) {
     if (quitting || !tray || tray.isDestroyed() || win.webContents.isCrashed()) return
-    event.preventDefault()
+    event?.preventDefault()
     win.hide()
-  })
+  }
+  win.on('close', hideInTray)
+  win.on('minimize', () => hideInTray())
+  return true
 }
 module.exports = {setupTray}

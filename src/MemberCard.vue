@@ -62,7 +62,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="info">
       <div class="portrait" :class="{speaking, online:person.online}"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)"/></div>
-      <h2>{{ person.nickname }}</h2>
+      <h2>{{ person.nickname }} <span v-if="person.role==='admin'" class="developer-badge" title="Глобальный администратор VibeCord">Developer</span></h2>
       <div class="login">@{{ person.username }} · {{ statusLabels[statusOf(person)] }}</div>
       <p v-if="person.signature" class="signature">{{ person.signature }}</p>
       <div v-if="roomName" class="room">

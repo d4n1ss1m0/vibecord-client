@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChatImage from './ChatImage.vue'
 import { computed, ref, watch, nextTick } from 'vue'
 import { formatChat, emojiOnly } from './chatFormat'
 
@@ -53,7 +54,7 @@ async function open(href:string) {
     </span>
   </a>
   <template v-if="preview">
-    <img v-if="show" class="external-gif" referrerpolicy="no-referrer" :src="preview" alt="Изображение по ссылке" @load="emit('resize')" @error="show=false; error='Не удалось загрузить изображение'">
+    <ChatImage v-if="show" :src="preview" alt="Изображение по ссылке" @load="emit('resize')" @error="show=false; error='Не удалось загрузить изображение'"/>
     <button v-else class="show-gif" :title="preview" @click="show=true; error=''">Показать изображение с внешнего сайта</button>
   </template>
   <small v-if="error" class="chat-alert" role="status">{{ error }}</small>
