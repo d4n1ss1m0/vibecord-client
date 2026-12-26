@@ -24,14 +24,14 @@ function createAutostart({app, origin, platform=process.platform, exe=process.ex
   }
   if (platform !== 'linux') return async () => { throw Error('unsupported_autostart') }
 
-  const paths = path.posix
-  const config = paths.isAbsolute(env.XDG_CONFIG_HOME || '') ? env.XDG_CONFIG_HOME : paths.join(os.homedir(), '.config')
-  const dir = paths.join(config,'autostart')
-  const file = paths.join(dir,'vibecord.desktop')
+  const config = path.isAbsolute(env.XDG_CONFIG_HOME || '') ? env.XDG_CONFIG_HOME : path.join(os.homedir(), '.config')
+  const dir = path.join(config,'autostart')
+  const file = path.join(dir,'vibecord.desktop')
   function entry() {
     // AppImage's process.execPath lives inside a temporary mount.
-    const launcher = env.APPIMAGE && path.isAbsolute(env.APPIMAGE)
-      ? env.APPIMAGE : paths.resolve(paths.dirname(exe),'../../../AppRun')
+    const linuxPath = path.posix
+    const launcher = env.APPIMAGE && linuxPath.isAbsolute(env.APPIMAGE)
+      ? env.APPIMAGE : linuxPath.resolve(linuxPath.dirname(exe),'../../../AppRun')
     const args = app.isPackaged ? ['/usr/bin/env',launcher] : ['/usr/bin/env','MEDIA_ORIGIN='+origin,exe,app.getAppPath()]
     return ['[Desktop Entry]','Type=Application','Name=VibeCord',marker,
       'Exec='+[...args,flag].map(quote).join(' '),'Terminal=false',''].join('\n')
@@ -51,7 +51,7 @@ function createAutostart({app, origin, platform=process.platform, exe=process.ex
       return current.split(/\r?\n/).includes(content.split('\n').find(line=>line.startsWith('Exec=')))
     }
     await fs.mkdir(dir,{recursive:true,mode:0o700})
-    const temp = paths.join(dir,'.vibecord-'+randomUUID())
+    const temp = path.join(dir,'.vibecord-'+randomUUID())
     try {
       await fs.writeFile(temp,content,{flag:'wx',mode:0o600})
       await fs.rename(temp,file)
