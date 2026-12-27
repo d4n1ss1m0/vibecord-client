@@ -1,4 +1,4 @@
-const { app, powerMonitor, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, session, shell, protocol } = require('electron')
+const { app, powerMonitor, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, safeStorage, session, shell, protocol } = require('electron')
 const { flag: autostartFlag, setupAutostart } = require('./autostart.cjs')
 const { setupChat } = require('./chat.cjs')
 const { micShortcut } = require('./mic-shortcut.cjs')
@@ -94,6 +94,18 @@ else app.whenReady().then(async () => {
   if (background && !trayReady) win.show()
   const wc = win.webContents
   const trusted = frame => !win.isDestroyed() && frame && frame === wc.mainFrame && frame.url === page
+  wc.on('context-menu', (event, { frame, mediaType, hasImageContents, srcURL, x, y }) => {
+    if (!trusted(frame) || mediaType !== 'image' || !hasImageContents) return
+    // Chat attachments use blob URLs, external previews use HTTPS.
+    if (!srcURL.startsWith('blob:') && !srcURL.startsWith('https://')) return
+    event.preventDefault()
+    Menu.buildFromTemplate([{
+      label: 'Копировать изображение',
+      click: () => {
+        if (!wc.isDestroyed() && trusted(frame)) wc.copyImageAt(x, y)
+      }
+    }]).popup({ window: win })
+  })
   require('./updater.cjs').setupUpdater({app,ipcMain,api,wc,trusted,packaged:fs.existsSync(deploymentFile),
     inCall:()=>!!presenceState.room || presenceState.sharing})
   setupAutostart({ipcMain,trusted,app,shell,origin:api.origin})

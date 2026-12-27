@@ -162,6 +162,8 @@ The left rail appears with API 0.13.0. Use **+** to create a server or redeem a 
 
 ### Chat image viewer
 
+Right-click a loaded attachment or external preview in chat, the gallery or the enlarged viewer and choose **Копировать изображение**. Electron copies the image to the system clipboard without fetching the URL again. Paste with Ctrl+V. For animated GIFs use the save button to keep the animation.
+
 Click an inline attachment or an approved external image preview to fit it to the window. Click a detail to zoom 2.5× and drag to pan. A further click restores the fitted view. The wheel and buttons allow up to 6×. Escape, the close button and the backdrop dismiss the viewer. External previews still require an explicit load action. Attachments above the existing 16 MiB inline limit remain download-only.
 
 ### Chat media gallery
