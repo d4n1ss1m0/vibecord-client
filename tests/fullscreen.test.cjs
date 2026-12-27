@@ -16,13 +16,14 @@ test('Electron grants interactive fullscreen to the local viewer only', async ()
     setPermissionCheckHandler(fn) { check = fn }, setPermissionRequestHandler(fn) { request = fn }
   }
   const electron = {
-    app: { whenReady: () => Promise.resolve(), getPath: () => '/tmp/vibecord-test', on() {}, quit() {} },
+    protocol: { registerSchemesAsPrivileged() {}, handle() {} },
+    app: { getVersion:()=>require('../package.json').version, requestSingleInstanceLock:()=>true, getAppPath:()=>dir, whenReady: () => Promise.resolve(), getPath: () => '/tmp/vibecord-test', on() {}, quit() {} },
     ipcMain: { handle() {}, on() {} }, session: { defaultSession: session },
     BrowserWindow: class { webContents = contents; isDestroyed() { return false } loadFile() {} },
     dialog: { showErrorBox() {}, showMessageBox: async () => ({ response: 0 }) },
   }
   runInNewContext(readFileSync(path.join(dir, 'main.cjs'), 'utf8'), {
-    __dirname: dir, URL, process: { env: { MEDIA_ORIGIN: 'https://test.example' } },
+    __dirname: dir, URL, process: { argv: [], env: { MEDIA_ORIGIN: 'https://test.example' } },
     require: id => id === 'electron' ? electron : require(id.startsWith('.') ? path.join(dir, id) : id)
   })
   await new Promise(resolve => setImmediate(resolve))
