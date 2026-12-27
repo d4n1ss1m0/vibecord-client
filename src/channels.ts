@@ -21,6 +21,14 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
   const channels=ref(defaults)
   const servers=ref<Community[]>([])
   const serverID=ref('home')
+  const mainMenu=ref(true)
+  function showMainMenu(){
+    opening++
+    pending=''
+    directError.value=''
+    mainMenu.value=true
+    open.value=false
+  }
   const mutedServers=ref<string[]>([])
   const currentServer=computed(()=>servers.value.find(s=>s.id===serverID.value))
   const canManage=computed(()=>currentServer.value ? currentServer.value.role!=='member' : user.value?.role==='admin')
@@ -63,6 +71,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
     const channel=channels.value.find(c=>c.id===id&&c.kind!=='voice')
     if(!channel)return
     pending=''
+    mainMenu.value=channel.kind==='dm'
     if(channel.kind==='text'){
       serverID.value=serverOf(channel)
       lastText.set(serverID.value,id)
@@ -75,6 +84,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
   const directError=ref('')
   let opening=0
   async function openDirect(peer:string){
+    showMainMenu()
     const run=++opening
     directError.value=''
     const existing=directChannels.value.find(c=>c.peer_id===peer)
@@ -99,6 +109,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
     channels.value=defaults
     servers.value=[]
     announcement.value=undefined
+    mainMenu.value=true
     serverID.value='home'
     lastText.clear()
     pending=''
@@ -180,6 +191,6 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
       createError.value=String(e).includes('409')?'Имя занято или достигнут лимит каналов.':'Не удалось создать канал. Проверьте права и подключение.'
     }finally{creating.value=false}
   }
-  return {announcement,servers,serverID,serverChanged,currentServer,canManage,allVoice,category,selectServer,muteServer,mutedServers,unreadServers,directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
+  return {mainMenu,showMainMenu,announcement,servers,serverID,serverChanged,currentServer,canManage,allVoice,category,selectServer,muteServer,mutedServers,unreadServers,directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
     createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels:()=>refresh()}
 }

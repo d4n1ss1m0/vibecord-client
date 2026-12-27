@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GifStar from './GifStar.vue'
+import {gifLink} from './gifs'
 import ChatImage from './ChatImage.vue'
 import { computed, ref, watch, nextTick } from 'vue'
 import { formatChat, emojiOnly } from './chatFormat'
@@ -39,7 +41,7 @@ async function open(href:string) {
 </script>
 <template>
   <p ref="paragraph" class="message-text" :class="{'emoji-only':emojiOnly(spans)}"><template v-for="(part,i) in spans" :key="i">
-    <a v-if="part.href" :href="part.href" :title="part.href" :class="part.style" @click.prevent="open(part.href)" @auxclick.prevent>{{ part.text }}</a>
+    <template v-if="part.href"><a :href="part.href" :title="part.href" :class="part.style" @click.prevent="open(part.href)" @auxclick.prevent>{{ part.text }}</a><GifStar v-if="gifLink(part.href)" :href="part.href"/></template>
     <button v-else-if="part.username" type="button" class="mention" :class="part.style" aria-haspopup="dialog" :title="'Профиль '+part.text" @click="emit('profile',$event,part.username)">{{ part.text }}</button>
     <img v-else-if="part.kind==='emoji'" class="inline-emoji" :alt="part.text" :title="part.text" :src="'data:image/png;base64,'+custom[part.text.slice(1,-1)]">
     <span v-else :class="[part.kind,part.style]">{{ part.text }}</span>

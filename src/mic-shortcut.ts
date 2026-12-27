@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 export const defaultKey = 'Control+Shift+M'
 export function accelerator(event: KeyboardEvent) {
   if (event.metaKey || event.isComposing || (event.shiftKey && !(event.ctrlKey || event.altKey)) || event.getModifierState('AltGraph')) return ''
-  const key = /^(?:Key[A-Z]|(?:Digit|Numpad)[0-9]|F[1-9]|F1[0-2]|Insert)$/.test(event.code)
+  const key = event.code === 'NumpadMultiply' ? 'nummult' : /^(?:Key[A-Z]|(?:Digit|Numpad)[0-9]|F[1-9]|F1[0-2]|Insert)$/.test(event.code)
     ? event.code.replace(/^(Key|Digit|Numpad)/, '') : ''
   if (!key) return ''
   const value = [event.ctrlKey && 'Control', event.altKey && 'Alt', event.shiftKey && 'Shift', key].filter(Boolean).join('+')
@@ -14,6 +14,7 @@ type Action = 'mic' | 'headphones'
 
 export function useVoiceShortcuts(joined: Ref<boolean>, toggleMic: () => void, toggleDeaf: () => void) {
   const recorder = ref<Action>()
+  const choosingBackground = ref(false)
   const mic = binding('mic', defaultKey, toggleMic)
   const headphones = binding('headphones', 'Control+Shift+D', toggleDeaf)
   const bindings = [mic, headphones]
@@ -28,8 +29,12 @@ export function useVoiceShortcuts(joined: Ref<boolean>, toggleMic: () => void, t
     const registered = ref(false)
     const recording = computed({
       get: () => recorder.value === action,
-      set: (active: boolean) => { recorder.value = active ? action : undefined }
+      set: (active: boolean) => {
+        choosingBackground.value = false
+        recorder.value = active ? action : undefined
+      }
     })
+    const backgroundChecked = computed(() => (recording.value && choosingBackground.value) || (background.value && globalAllowed.value))
     const hint = ref('')
     const detected = ref('')
     let previous: { source: 'window' | 'system', time: number } | undefined
@@ -45,11 +50,29 @@ export function useVoiceShortcuts(joined: Ref<boolean>, toggleMic: () => void, t
       detected.value = source === 'window' ? 'Нажатие в окне' : 'Системное сочетание'
       if (joined.value) toggle()
     }
-    function finish(value = key.value) {
+    function setBackground(enabled: boolean) {
+      cancel()
+      if (enabled && !globalAllowed.value) {
+        recording.value = true
+        choosingBackground.value = true
+        hint.value = 'Для работы в фоне нажмите Num *, F1–F12, Insert или сочетание с Ctrl или Alt. Esc — отмена.'
+        return
+      }
+      background.value = enabled
+    }
+    function finish(next?: string) {
+      const value = next ?? key.value
       const other = bindings.find(item => item.action !== action && item.key.value === value)
       if (value && other) {
         hint.value = other.action === 'mic' ? 'Эта клавиша уже управляет микрофоном.' : 'Эта клавиша уже управляет наушниками.'
         return
+      }
+      if (recording.value && choosingBackground.value && next) {
+        if (/^[A-Z0-9]$/.test(value)) {
+          hint.value = 'Одиночные буквы и цифры нужны для ввода текста. Выберите Num *, F1–F12, Insert или сочетание с Ctrl или Alt.'
+          return
+        }
+        background.value = true
       }
       detected.value = ''
       previous = undefined
@@ -67,7 +90,7 @@ export function useVoiceShortcuts(joined: Ref<boolean>, toggleMic: () => void, t
       const result = await window.mediaSpike.bindVoiceShortcut(requested,action).catch(() => false)
       if (current) registered.value = result
     }, { immediate: true })
-    return { action, initial, key, background, globalAllowed, registered, recording, hint, finish, detected, activate }
+    return { action, initial, key, background, backgroundChecked, setBackground, globalAllowed, registered, recording, hint, finish, detected, activate }
   }
   function cancel() {
     bindings.find(item => item.recording.value)?.finish()
@@ -83,7 +106,7 @@ export function useVoiceShortcuts(joined: Ref<boolean>, toggleMic: () => void, t
       if (event.code === 'Escape') { finish(); return }
       const next = accelerator(event)
       if (next) finish(next)
-      else hint.value = 'Нажмите букву, цифру, F1–F12 или Insert. Можно добавить Ctrl или Alt, в том числе с Shift.'
+      else hint.value = 'Нажмите букву, цифру, Num *, F1–F12 или Insert. Можно добавить Ctrl или Alt, в том числе с Shift.'
       return
     }
     const value = accelerator(event)
@@ -91,7 +114,7 @@ export function useVoiceShortcuts(joined: Ref<boolean>, toggleMic: () => void, t
     if (!value || !item) return
     const { globalAllowed, activate } = item
     const target = event.target as HTMLElement | null
-    if (!globalAllowed.value && (target?.isContentEditable || target?.closest?.('input, textarea, select, [role="textbox"]'))) return
+    if ((!globalAllowed.value || value === 'nummult') && (target?.isContentEditable || target?.closest?.('input:not([type=checkbox]), textarea, select, [role="textbox"]'))) return
     if (!joined.value && !target?.closest?.('.recorder')) return
     event.preventDefault()
     if (!event.repeat) activate('window')

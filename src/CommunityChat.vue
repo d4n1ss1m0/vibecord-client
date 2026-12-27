@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { completion, mergeMessages, suggestions, type Draft, type Reaction, type Emojis, type Reply, type Channel, type Member, type Message } from './chat'
 import { useTyping } from './typing'
+import GifPicker from './GifPicker.vue'
+import {useGifs,type Gif} from './gifs'
 import EmojiPicker from './EmojiPicker.vue'
 import AvatarFace from './AvatarFace.vue'
 import ChatText from './ChatText.vue'
@@ -55,7 +57,8 @@ const failure = ref('')
 const sendError = ref('')
 let lastRead='', reading=false
 let cursor = '', disposed = false, running = false, again = false
-let pending: {id:string,text:string,file?:File,reply?:string} | undefined
+const gifs=useGifs()
+let pending: {gif?:Gif,id:string,text:string,file?:File,reply?:string} | undefined
 let unsubscribe: (()=>void) | undefined
 let timer: ReturnType<typeof setInterval>
 const atBottom = ref(true)
@@ -355,29 +358,46 @@ async function newer() {
   } catch(e) { failure.value = errorText(e) }
   finally { paging.value = false }
 }
-async function send() {
-  const text = draft.value.trim()
-  if ((!text && !file.value) || sending.value || [...text].length > 2000) return
-  const item=file.value
-  if (pending?.text !== text || pending.file!==item || pending.reply!==reply.value?.id) pending = { id:crypto.randomUUID(), text, file:item,reply:reply.value?.id }
+async function send(gif?:Gif) {
+  const text = gif ? gif.href ?? '' : draft.value.trim()
+  const item=gif ? undefined : file.value
+  if ((!text && !item && !gif?.blob) || sending.value || [...text].length > 2000) return
+  if (pending?.text !== text || pending.file!==item || pending.gif!==gif || pending.reply!==reply.value?.id)
+    pending = { id:crypto.randomUUID(), text, file:item,gif,reply:reply.value?.id }
   progress.value=0
   typing.stop()
   sending.value = true
   sendError.value = ''
   try {
-    const id=pending.id
-    const m = item ? await window.mediaSpike.chat.upload(channel,id,text,item.name,new Uint8Array(await item.arrayBuffer()),pending.reply)
-                   : await window.mediaSpike.chat.send(id,text,channel,pending.reply)
+    const {id,reply:parent}=pending
+    const api=window.mediaSpike.chat
+    let m:Message|undefined
+    if(gif?.source){
+      try{m=await api.reuseGif(channel,id,gif.source,parent)}
+      catch(e){
+        // Older servers have no reuse route. A saved local copy also survives deletion.
+        if(!/HTTP 404(?: file_not_found)?$/.test(String(e))||!gif.blob||disposed)throw e
+      }
+    }
+    if(!m){
+      const data=gif?.blob??item
+      if(data){
+        const bytes=new Uint8Array(await data.arrayBuffer())
+        if(disposed)return
+        m=await api.upload(channel,id,text,gif?.name??item!.name,bytes,parent)
+      }else m=await api.send(id,text,channel,parent)
+    }
+    if(gif)gifs.sent(gif,m.file?.id)
     if (disposed) {
       const old=props.drafts.get(channel)
-      if(old?.text.trim()===text&&old.file===item&&old.reply?.id===pending.reply)props.drafts.delete(channel)
+      if(!gif&&old?.text.trim()===text&&old.file===item&&old.reply?.id===pending.reply)props.drafts.delete(channel)
       return
     }
     reply.value=undefined
-    file.value=undefined
+    if(!gif)file.value=undefined
     emit('changed')
     recent.value = mergeMessages(recent.value,[m]).slice(-300)
-    if (draft.value.trim() === text) draft.value = ''
+    if (!gif && draft.value.trim() === text) draft.value = ''
     input.value?.focus()
     pending = undefined
     await nextTick()
@@ -494,7 +514,7 @@ onBeforeUnmount(() => {
             </form>
             <ChatText v-else-if="!m.file || m.text!=='📎'" :text="m.text" :custom="catalog.custom" :member-ids="memberIDs" @profile="showMention" @resize="followImage"/>
             <small v-if="m.edited_at && !m.deleted && editing!==m.id" class="edited-label" :title="new Date(m.edited_at).toLocaleString('ru-RU')">изменено</small>
-            <ChatFile v-if="!m.deleted && m.file" :file="m.file" @resize="followImage"/>
+            <ChatFile v-if="!m.deleted && m.file" :file="m.file" :hidden-player="!visible" @resize="followImage"/>
             <div v-if="!m.deleted && reactions[m.id]?.length" class="reaction-list">
               <button v-for="r in reactions[m.id]" :key="r.emoji" :aria-pressed="r.users.includes(user.id)" :disabled="changing"
                 :title="r.users.map(id=>members.find(p=>p.id===id)?.nickname ?? 'Участник').join(', ')" @click="react(m.id,r.emoji)">
@@ -528,8 +548,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <textarea ref="input" v-model="draft" rows="2" :placeholder="(props.channel.kind==='dm'?'Написать лично · ':'Написать в #')+props.channel.name" @paste="paste" aria-label="Сообщение" @input="updateCaret(); typing.input(($event.target as HTMLTextAreaElement).value)" @blur="typing.stop" @click="updateCaret" @keyup.left="updateCaret" @keyup.right="updateCaret" @keydown="keydown"/>
+      <GifPicker v-if="visible" :disabled="sending" @pick="send($event)"/>
       <button class="emoji-trigger" title="Эмодзи" aria-label="Эмодзи" @click="emojiPanel?.open($event)"><VoiceIcon name="smile"/></button>
-      <button class="chat-send" :disabled="sending || (!draft.trim() && !file) || [...draft.trim()].length>2000" title="Отправить (Enter)" @click="send"><VoiceIcon name="send"/></button>
+      <button class="chat-send" :disabled="sending || (!draft.trim() && !file) || [...draft.trim()].length>2000" title="Отправить (Enter)" @click="send()"><VoiceIcon name="send"/></button>
     </div>
     <div v-if="props.channel.message_version!==undefined" class="typing-status" role="status">
       <template v-if="typing.label.value"><i/><i/><i/><span>{{ typing.label.value }}</span></template>

@@ -13,13 +13,57 @@ function quote(arg) {
   return '"' + escaped + '"'
 }
 
-function createAutostart({app, origin, platform=process.platform, exe=process.execPath, env=process.env}) {
+function createAutostart({app, shell, origin, platform=process.platform, exe=process.execPath, env=process.env}) {
   if (platform === 'win32' && app.isPackaged) {
     const options = {path:exe, args:[flag]}
-    return async enabled => {
-      if (enabled !== undefined) app.setLoginItemSettings({...options, name:'VibeCord', openAtLogin:enabled, enabled})
+    async function shortcut(enabled) {
+      if (!app.getPath || !shell?.readShortcutLink || !shell?.writeShortcutLink) {
+        if (enabled !== true) return false
+        throw Error('autostart_unavailable')
+      }
+      const file = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'VibeCord-autostart.lnk')
+      let details
+      try {
+        const stat = await fs.lstat(file)
+        if (!stat.isFile()) throw Error('external_autostart')
+        details = shell.readShortcutLink(file)
+      }
+      catch (error) { if (error.code !== 'ENOENT') throw error }
+      if (details && (String(details.target).toLowerCase() !== exe.toLowerCase() || String(details.args || '').trim() !== flag)) {
+        throw Error('external_autostart')
+      }
+      if (enabled === undefined) return Boolean(details)
+      if (!enabled) {
+        if (details) await fs.rm(file, {force:true})
+        return false
+      }
+      await fs.mkdir(path.dirname(file), {recursive:true})
+      if (!shell.writeShortcutLink(file, details ? 'update' : 'create', {
+        target:exe, args:flag, description:'Start VibeCord when you sign in'
+      })) throw Error('autostart_unavailable')
+      const created = shell.readShortcutLink(file)
+      return String(created.target).toLowerCase() === exe.toLowerCase() && String(created.args || '').trim() === flag
+    }
+    function registration() {
       const state = app.getLoginItemSettings(options)
-      return state.openAtLogin && state.executableWillLaunchAtLogin
+      const item = state.launchItems?.find(entry => entry.scope === 'user' &&
+        entry.name === 'VibeCord' && entry.path.toLowerCase() === exe.toLowerCase() &&
+        entry.args.length === 1 && entry.args[0] === flag)
+      // Distinguish a disabled entry from a missing one before trying a shortcut.
+      if (item) return item.enabled
+      return state.openAtLogin ? state.executableWillLaunchAtLogin : undefined
+    }
+    return async enabled => {
+      if (enabled === undefined) return registration() ?? shortcut()
+      try {
+        app.setLoginItemSettings({...options, name:'VibeCord', openAtLogin:enabled, enabled})
+      } catch {
+        // A denied write can leave a previous entry intact. Read it back first.
+      }
+      const registered = registration()
+      if (enabled && registered === undefined) return shortcut(true)
+      await shortcut(false)
+      return registered === true
     }
   }
   if (platform !== 'linux') return async () => { throw Error('unsupported_autostart') }

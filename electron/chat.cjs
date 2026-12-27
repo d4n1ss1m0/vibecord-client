@@ -212,6 +212,13 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     if(channel!=='general') params.set('channel',channel)
     return request('/api/v1/chat/messages'+(params.size?'?'+params:''),undefined,token(),'GET')
   })
+  ipcMain.handle('chat:reuse-gif', (event,channel,id,source,reply)=>{
+    authorize(event,channel)
+    if(typeof source!=='string'|| !/^[\w-]{32}$/.test(source) ||
+       typeof id!=='string'|| !/^[a-f0-9-]{36}$/.test(id))throw Error('invalid_file')
+    return request('/api/v1/chat/files/'+source+'/gif?channel='+channel,
+      {client_id:id,text:'',...(reply?{reply_to:messageId(reply)}:{})},token())
+  })
   ipcMain.handle('chat:send', async (event, id, text,channel='general',reply) => {
     authorize(event,channel)
     if (typeof text !== 'string' || !text.trim() || [...text].length > 2000 || typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw Error('invalid_request')

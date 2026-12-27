@@ -8,16 +8,18 @@ async function update(value?:boolean) {
   error.value=''
   try {
     enabled.value=await window.mediaSpike.autostart(value)
-    if (value!==undefined && value!==enabled.value) error.value='Проверьте разрешение на автозапуск в настройках системы.'
+    if (value!==undefined && value!==enabled.value) error.value='Изменение не применилось. Проверьте VibeCord в разделе «Параметры → Приложения → Автозагрузка».'
   } catch(e) {
     const reason=String(e)
     if (reason.includes('external_autostart')) {
       unavailable.value=true
-      error.value='Запись vibecord.desktop уже создана вручную. Управляйте ей в настройках системы.'
+      error.value='Запись автозапуска создана вручную. Управляйте ей в настройках системы.'
     } else if (reason.includes('unsupported_autostart')) {
       unavailable.value=true
       error.value='Автозапуск доступен в установленном клиенте Windows и в Linux.'
-    } else error.value='Не удалось получить доступ к настройкам автозапуска. Проверьте права пользователя.'
+    } else if (reason.includes('autostart_unavailable')) {
+      error.value='Windows не разрешила сохранить автозапуск для текущего пользователя. Проверьте раздел «Параметры → Приложения → Автозагрузка». Права администратора обычно не нужны.'
+    } else error.value='Не удалось прочитать или изменить настройку автозапуска. Проверьте её в системе.'
   } finally { busy.value=false }
 }
 function toggle(event:Event) {

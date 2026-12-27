@@ -1,5 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const fsSync = require('node:fs')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
@@ -69,6 +70,67 @@ test('Windows uses the same executable and arguments for registration and readba
   assert.equal(await update(),false)
   await update(false)
   assert.equal(state,false)
+})
+
+async function windows(t) {
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'vc-win-user-'))
+  t.after(()=>fs.rm(root,{recursive:true,force:true}))
+  const exe='C:\Users\Test\AppData\Local\Programs\VibeCord\VibeCord.exe'
+  const file=path.join(root,'Microsoft','Windows','Start Menu','Programs','Startup','VibeCord-autostart.lnk')
+  const shell={
+    readShortcutLink(file){
+      if(!fsSync.existsSync(file))throw Error('Failed to read shortcut link')
+      return JSON.parse(fsSync.readFileSync(file,'utf8'))
+    },
+    writeShortcutLink(file,operation,details){
+      fsSync.writeFileSync(file,JSON.stringify(details))
+      return true
+    }
+  }
+  const app={isPackaged:true,getPath:()=>root,
+    setLoginItemSettings(){throw Error('registry denied')},
+    getLoginItemSettings:()=>({openAtLogin:false,executableWillLaunchAtLogin:false,launchItems:[]})}
+  return {update:createAutostart({platform:'win32',app,shell,exe}),file,app,exe,shell}
+}
+
+test('Windows fallback works with no shortcut and denied registry writes in both directions',async t=>{
+  const {update,file,exe,shell}=await windows(t)
+  assert.equal(await update(),false)
+  assert.equal(await update(true),true)
+  assert.equal(shell.readShortcutLink(file).target,exe)
+  assert.equal(shell.readShortcutLink(file).args,flag)
+  assert.equal(await update(),true)
+  assert.equal(await update(false),false)
+  await assert.rejects(fs.access(file),{code:'ENOENT'})
+  assert.equal(await update(),false)
+})
+
+test('Windows reads the named user entry and respects disabled startup',async t=>{
+  const {update,file,exe,app}=await windows(t)
+  const item={name:'VibeCord',scope:'user',path:exe,args:[flag],enabled:true}
+  app.getLoginItemSettings=()=>({openAtLogin:false,executableWillLaunchAtLogin:true,launchItems:[item]})
+  assert.equal(await update(),true)
+  item.enabled=false
+  assert.equal(await update(true),false)
+  await assert.rejects(fs.access(file),{code:'ENOENT'})
+})
+
+test('Windows removes the fallback when registry registration succeeds later',async t=>{
+  const {update,file,app}=await windows(t)
+  assert.equal(await update(true),true)
+  app.getLoginItemSettings=()=>({openAtLogin:true,executableWillLaunchAtLogin:true})
+  assert.equal(await update(true),true)
+  await assert.rejects(fs.access(file),{code:'ENOENT'})
+  assert.equal(await update(false),true)
+})
+
+test('Windows keeps unrelated shortcuts intact',async t=>{
+  const {update,file}=await windows(t)
+  await fs.mkdir(path.dirname(file),{recursive:true})
+  const other=JSON.stringify({target:'other.exe',args:flag})
+  await fs.writeFile(file,other)
+  await assert.rejects(update(true),/external_autostart/)
+  assert.equal(await fs.readFile(file,'utf8'),other)
 })
 
 test('autostart IPC refuses other frames and arbitrary commands',()=>{

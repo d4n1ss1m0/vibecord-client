@@ -515,7 +515,7 @@ button.member-live { cursor:pointer }
 .create-channel footer button { padding:9px 16px }
 .create-channel footer button:first-child { background:none; color:inherit }
 .file-card,.upload-row { display:flex; flex-direction:column; gap:6px; width:min(100%,400px); background:#22252d; border:1px solid #343841; padding:8px; border-radius:10px; margin-top:6px }
-.file-card button,.upload-row { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:12px; color:#a3ebcd; font-size:13px }
+.file-card > button,.upload-row { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:12px; color:#a3ebcd; font-size:13px }
 .file-card span,.upload-row span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .file-card small { flex:none; color:#b2b8c4 }
 .upload-row { margin:8px 16px 0; width:auto }
@@ -626,9 +626,35 @@ button.channel-member:hover,button.member-item:hover { background:#ffffff0b }
 .voice-binding .prefs-toggle { padding:10px 0 0 }
 .preferences .voice-binding p { margin:6px 0 0 }
 
-.app-shell.multi-server { grid-template-columns:60px clamp(222px,20vw,288px) minmax(0,1fr) }
-.app-shell.multi-server.with-members { grid-template-columns:60px clamp(222px,20vw,288px) minmax(0,1fr) clamp(210px,17vw,260px) }
-@media(max-width:900px){.app-shell.multi-server.with-members { grid-template-columns:60px 222px minmax(0,1fr) }}
+.app-shell {
+  --rail:0px;
+  --left-panel:min(var(--left-size,clamp(222px,20vw,288px)), max(190px,calc(100vw - var(--rail) - 350px)));
+  --right-panel:min(var(--right-size,clamp(210px,17vw,260px)),calc(100vw - var(--rail) - var(--left-panel) - 350px));
+  grid-template-columns:var(--left-panel) minmax(0,1fr);
+}
+.app-shell.multi-server { --rail:60px; grid-template-columns:var(--rail) var(--left-panel) minmax(0,1fr) }
+.channel-panel,.member-panel { position:relative; min-width:0 }
+@media(min-width:901px){
+  .app-shell.with-members { --left-panel:min(var(--left-size,clamp(222px,20vw,288px)),calc(100vw - var(--rail) - 540px)); grid-template-columns:var(--left-panel) minmax(0,1fr) var(--right-panel) }
+  .app-shell.multi-server.with-members { grid-template-columns:var(--rail) var(--left-panel) minmax(0,1fr) var(--right-panel) }
+}
+@media(max-width:900px){
+  .app-shell.with-members { grid-template-columns:var(--left-panel) minmax(0,1fr) }
+  .app-shell.multi-server.with-members { grid-template-columns:var(--rail) var(--left-panel) minmax(0,1fr) }
+  .with-members .member-panel { width:min(var(--right-size,220px),55vw) }
+}
+.dm-empty { margin:8px; color:#a3a6b0; font-size:12px; line-height:1.55 }
+.home-person { cursor:pointer; text-align:left; color:inherit; width:100% }
+.home-person:hover { background:#272b32 }
+.call-status { gap:4px; padding:10px 6px }
+.call-summary { flex:1; min-width:0 }
+.call-summary :is(strong,small) { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.call-status :is(.quick-share,.quick-leave) { display:grid; place-items:center; flex:none; width:30px; height:30px; border-radius:8px; padding:0; color:#c8ccd5; background:transparent }
+.call-status .quick-share:hover { background:#ffffff12 }
+.call-status .quick-share[aria-pressed=true] { background:#25463b; color:#83e5bb }
+.call-status .quick-leave { color:#ff828c }
+.call-status .quick-leave:hover { background:#c83648; color:white }
+
 .server-header { width:100%; justify-content:space-between; color:#f3f5f9; text-align:left }
 .server-header strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .server-header:hover { background:#272930 }

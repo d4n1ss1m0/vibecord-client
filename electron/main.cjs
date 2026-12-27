@@ -1,4 +1,4 @@
-const { app, powerMonitor, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, session } = require('electron')
+const { app, powerMonitor, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, safeStorage, session, shell, protocol } = require('electron')
 const { flag: autostartFlag, setupAutostart } = require('./autostart.cjs')
 const { setupChat } = require('./chat.cjs')
 const { micShortcut } = require('./mic-shortcut.cjs')
@@ -8,6 +8,8 @@ const { startWindowsAudio } = require('./windows-audio.cjs')
 const { openApplicationAudio, listApps } = require('./window-audio.cjs')
 const { pathToFileURL } = require('node:url')
 
+const attachmentPlayer = require('./attachment-player.cjs')
+protocol.registerSchemesAsPrivileged([{scheme:attachmentPlayer.scheme, privileges:{standard:true,secure:true,stream:true}}])
 const entry = path.resolve(__dirname, '../dist/index.html')
 const page = pathToFileURL(entry).href
 if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY) {
@@ -29,6 +31,7 @@ else app.whenReady().then(async () => {
   let presenceInFlight
   const sessionStore = require('./session-store.cjs').createSessionStore(sessionFile, safeStorage)
   const clearSession = async () => {
+    stopPlayer()
     stopChat()
     if (!wc.isDestroyed()) wc.setBackgroundThrottling(true)
     clearInterval(presenceTimer)
@@ -91,8 +94,11 @@ else app.whenReady().then(async () => {
   if (background && !trayReady) win.show()
   const wc = win.webContents
   const trusted = frame => !win.isDestroyed() && frame && frame === wc.mainFrame && frame.url === page
-  setupAutostart({ipcMain,trusted,app,origin:api.origin})
+  require('./updater.cjs').setupUpdater({app,ipcMain,api,wc,trusted,packaged:fs.existsSync(deploymentFile),
+    inCall:()=>!!presenceState.room || presenceState.sharing})
+  setupAutostart({ipcMain,trusted,app,shell,origin:api.origin})
   require('./developer.cjs').setupDeveloper({ipcMain,trusted,token:()=>sessionToken,request})
+  const stopPlayer = attachmentPlayer.setupPlayer({protocol,ipcMain,wc,trusted,api,token:()=>sessionToken})
   const stopChat = setupChat({ ipcMain, wc, trusted, api, token: () => sessionToken, request })
   const shortcut = () => micShortcut(globalShortcut, key => {
     if (!wc.isDestroyed() && trusted(wc.mainFrame)) wc.send('voice:toggle', key)

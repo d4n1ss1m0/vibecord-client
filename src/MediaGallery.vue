@@ -201,8 +201,8 @@ article { min-width:0 }
 .tiles .attachment { aspect-ratio:4/3; background:#262931; border-radius:10px; overflow:hidden; display:grid; place-items:center; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) }
 .tiles :deep(.chat-image),.tiles :deep(.image-thumb),.tiles :deep(.image-thumb img) { width:100%; height:100%; margin:0; object-fit:cover }
 .gallery :deep(.file-card),.link { width:100%; margin:0; background:#252831; padding:12px; border:0 }
-.gallery :deep(.file-card button) { background:none; padding:0 }
-.tiles :deep(.file-card button) { flex-direction:column }
+.gallery :deep(.file-card > button) { background:none; padding:0 }
+.tiles :deep(.file-card > button) { flex-direction:column }
 .tiles :deep(.file-card span) { max-width:100% }
 .gallery :deep(.save-image) { padding:0 6px }
 .link { font-size:14px; justify-content:space-between; color:#89ccff }

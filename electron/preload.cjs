@@ -6,6 +6,10 @@ function listenerFor(name,callback) {
 }
 // Blank PiP windows inherit the opener's web preferences. Keep the bridge on the app page.
 if (location.protocol === 'file:') contextBridge.exposeInMainWorld('mediaSpike', {
+  updates: {
+    command: command=>ipcRenderer.invoke('updates:command',command),
+    onState: cb=>listenerFor('updates:state',cb)
+  },
   autostart: enabled => ipcRenderer.invoke('app:autostart', enabled),
   pipFullscreen: action => ipcRenderer.invoke('pip:fullscreen', action),
   bindVoiceShortcut: (key,action) => ipcRenderer.invoke('voice:shortcut', key, action),
@@ -36,7 +40,10 @@ if (location.protocol === 'file:') contextBridge.exposeInMainWorld('mediaSpike',
     notify: (channel,mention)=>ipcRenderer.invoke('chat:notify',channel,mention),
     onOpen: cb=>listenerFor('chat:open',cb),
     onProgress: cb=>listenerFor('chat:progress',cb),
+    playFile: (id,type)=>ipcRenderer.invoke('chat:play',id,type),
+    stopPlayer: url=>ipcRenderer.send('chat:stop-player',url),
     file: (id,save)=>ipcRenderer.invoke('chat:file',id,save),
+    reuseGif: (channel,id,source,reply)=>ipcRenderer.invoke('chat:reuse-gif',channel,id,source,reply),
     upload: (channel,id,text,name,bytes,reply)=>ipcRenderer.invoke('chat:upload',channel,id,text,name,bytes,reply),
     edit: (channel,id,text)=>ipcRenderer.invoke('chat:edit',channel,id,text),
     remove: (channel,id)=>ipcRenderer.invoke('chat:delete',channel,id),

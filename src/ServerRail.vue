@@ -2,10 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import type { Community, Member } from './chat'
 import { crop, jpeg } from './profiles'
+import VoiceIcon from './VoiceIcon.vue'
 import AvatarFace from './AvatarFace.vue'
 
-const props=defineProps<{servers:Community[], current:Community, people:Member[], muted:string[], unread:Map<string,number>, voice?:string}>()
-const emit=defineEmits<{select:[id:string],changed:[id?:string],mute:[id:string],accountInvite:[]}>()
+const props=defineProps<{mainMenu:boolean, directUnread:number, servers:Community[], current:Community, people:Member[], muted:string[], unread:Map<string,number>, voice?:string}>()
+const emit=defineEmits<{home:[],select:[id:string],changed:[id?:string],mute:[id:string],accountInvite:[]}>()
 const api=window.mediaSpike.servers
 const dialog=ref<HTMLDialogElement>()
 const page=ref<'create'|'join'|'manage'>('create')
@@ -98,14 +99,17 @@ const bannerPreview=computed(()=>banner.value??art.value[props.current.id]?.bann
 </script>
 <template>
   <nav class="server-rail" aria-label="Серверы">
+    <button class="server-tile" :aria-current="mainMenu" title="Главное меню · Личные сообщения" aria-label="Главное меню · Личные сообщения" @click="emit('home')">
+      <VoiceIcon name="home"/><b v-if="directUnread">{{ directUnread > 99 ? '99+' : directUnread }}</b>
+    </button>
+    <hr>
     <template v-for="s in servers" :key="s.id">
-      <button class="server-tile" :aria-label="s.name" :aria-current="s.id===current.id" :title="s.name+(voice===s.id?' · В голосе':'')" @click="emit('select',s.id)">
+      <button class="server-tile" :aria-label="s.name" :aria-current="!mainMenu && s.id===current.id" :title="s.name+(voice===s.id?' · В голосе':'')" @click="emit('select',s.id)">
         <img v-if="art[s.id]?.icon" :src="jpeg(art[s.id].icon!)" alt="">
         <span v-else>{{ Array.from(s.name)[0].toUpperCase() }}</span>
         <i v-if="voice===s.id"></i>
         <b v-if="unread.get(s.id)" :class="{muted:muted.includes(s.id)}">{{ Math.min(99,unread.get(s.id)!) }}</b>
       </button>
-      <hr v-if="s.id==='home'">
     </template>
     <button class="server-tile add" title="Создать сервер или вступить" aria-label="Добавить сервер" @click="open('create')">+</button>
   </nav>

@@ -1,5 +1,15 @@
+interface UpdateState {
+  phase:'idle'|'unsupported'|'checking'|'downloading'|'unpublished'|'current'|'failed'|'invalid'|'ready'|'installing'|'installFailed'
+  current:string
+  version?:string
+  percent?:number
+}
 interface Window {
   mediaSpike: {
+    updates: {
+      command(action:'status'|'check'|'install'):Promise<UpdateState>
+      onState(callback:(state:UpdateState)=>void):()=>void
+    }
     autostart(enabled?:boolean):Promise<boolean>
     pipFullscreen(action:'toggle'|'escape'):Promise<boolean>
     bindVoiceShortcut(key: string, action: 'mic'|'headphones'): Promise<boolean>
@@ -30,8 +40,11 @@ interface Window {
       notify(channel:string,mention:boolean):Promise<void>
       onOpen(cb:(id:string)=>void):()=>void
       onProgress(cb:(id:string,value:number)=>void):()=>void
+      playFile(id:string,type:string):Promise<string>
+      stopPlayer(url:string):void
       file(id:string,save:null):Promise<Uint8Array<ArrayBuffer>>
       file(id:string,save:string):Promise<void>
+      reuseGif(channel:string,id:string,source:string,reply?:string):Promise<import('./chat').Message>
       upload(channel:string,id:string,text:string,name:string,bytes:Uint8Array,reply?:string):Promise<import('./chat').Message>
       edit(channel:string,id:string,text:string): Promise<import('./chat').Message>
       remove(channel:string,id:string): Promise<void>

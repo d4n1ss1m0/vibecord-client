@@ -1,5 +1,7 @@
 <script setup lang="ts">
 const paths = {
+  home: 'M3 10 12 3l9 7v10H15v-7H9v7H3z',
+  updates: "M20 5v6h-6 M4 19v-6h6 M20 11a8 8 0 0 0-15-3 M4 13a8 8 0 0 0 15 3",
   startup: "M12 2v10 M6.3 5.2a9 9 0 1 0 11.4 0",
   developer: "M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 4l-4 16",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z M15 15l6 6",

@@ -1,4 +1,5 @@
 Unicode true
+!include "FileFunc.nsh"
 Name "VibeCord"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\VibeCord"
@@ -20,8 +21,14 @@ Section "VibeCord"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "DisplayIcon" "$INSTDIR\vibecord.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\VibeCord" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  IfSilent +2
+  IfSilent 0 launch
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/VibeUpdate" $1
+  IfErrors done
+  launch:
   Exec '"$INSTDIR\VibeCord.exe"'
+  done:
 SectionEnd
 
 Section "Uninstall"
