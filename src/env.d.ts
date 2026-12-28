@@ -44,6 +44,9 @@ interface Window {
       stopPlayer(url:string):void
       file(id:string,save:null):Promise<Uint8Array<ArrayBuffer>>
       file(id:string,save:string):Promise<void>
+      favorites(owner:string,action:'list'):Promise<{items:import('./gifs').SavedGif[]}>
+      favorites(owner:string,action:'remove',id:string):Promise<void>
+      favorites(owner:string,action:'link'|'source'|'upload',value:string,bytes?:Uint8Array):Promise<import('./gifs').SavedGif>
       reuseGif(channel:string,id:string,source:string,reply?:string):Promise<import('./chat').Message>
       upload(channel:string,id:string,text:string,name:string,bytes:Uint8Array,reply?:string):Promise<import('./chat').Message>
       edit(channel:string,id:string,text:string): Promise<import('./chat').Message>

@@ -1,7 +1,7 @@
 name: Windows installer
 on:
   push:
-    branches: ['release/client-v*']
+    branches: [main, 'release/client-v*']
   workflow_dispatch:
     inputs:
       origin:
@@ -49,4 +49,24 @@ jobs:
         with:
           name: VibeCord-Windows-x64
           path: release/*-Setup-x64.exe
+          if-no-files-found: error
+  linux:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node --test tests/*.test.cjs
+      - run: sudo apt-get update -qq && bash packaging/linux-ci.sh
+        env:
+          MEDIA_ORIGIN: ${{ inputs.origin || 'https://vibe.musiq.su' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VibeCord-Linux-x64
+          path: release/*-x86_64.AppImage
           if-no-files-found: error

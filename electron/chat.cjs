@@ -212,6 +212,27 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     if(channel!=='general') params.set('channel',channel)
     return request('/api/v1/chat/messages'+(params.size?'?'+params:''),undefined,token(),'GET')
   })
+  ipcMain.handle('chat:favorites', async (event,owner,action,value,bytes)=>{
+    authorize(event)
+    if(typeof owner!=='string'|| !/^[a-zA-Z0-9_-]{1,64}$/.test(owner))throw Error('invalid_owner')
+    const base='/api/v1/chat/gifs'
+    const query='?owner='+owner
+    const session=token()
+    if(action==='list')return request(base+query,undefined,session,'GET')
+    if(typeof value!=='string')throw Error('invalid_favorite')
+    if(action==='upload' && bytes instanceof Uint8Array && bytes.length && bytes.length<=16*1024*1024){
+      const res=await fetch(new URL(base+query+'&name='+encodeURIComponent(value.slice(0,240)),api),{
+        method:'POST',headers:{Authorization:'Bearer '+session,'Content-Type':'image/gif'},
+        body:bytes,redirect:'error',signal:AbortSignal.timeout(300000)})
+      if(!res.ok)throw Error('HTTP '+res.status)
+      return res.json()
+    }
+    if(action==='link' && value.length<=2000)return request(base+query,{href:value},session)
+    if(!/^[a-zA-Z0-9_-]{32}$/.test(value))throw Error('invalid_file')
+    if(action==='source')return request(base+query,{source:value},session)
+    if(action==='remove')return request(base+'/'+value+query,undefined,session,'DELETE')
+    throw Error('invalid_favorite')
+  })
   ipcMain.handle('chat:reuse-gif', (event,channel,id,source,reply)=>{
     authorize(event,channel)
     if(typeof source!=='string'|| !/^[\w-]{32}$/.test(source) ||

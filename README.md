@@ -1,6 +1,6 @@
 # Desktop media trial
 
-This client consumes backend contract 0.15.1. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After a temporary network or keyring failure, use **Повторить вход без пароля** to retry the saved session. Logout or an HTTP 401 during session validation clears the local token. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
+This client consumes backend contract 0.16.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After a temporary network or keyring failure, use **Повторить вход без пароля** to retry the saved session. Logout or an HTTP 401 during session validation clears the local token. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
 
 ## Install the desktop build
 
@@ -148,7 +148,7 @@ The first supported public video link among the first 32 links in a message gets
 
 Use backend 0.11.1 for viewer lists and DMs with registration-issued account IDs. If a 0.11.0 server rejects watched IDs, the desktop client retries without viewer metadata, preserving voice and online status. It retries the complete list after one minute.
 
-Click another member, including an offline member, and choose **Написать сообщение**. Use the home icon above the servers to reopen **Личные сообщения**. Its badge counts unread DMs. Drag either sidebar edge to resize it, or double-click to reset. Widths persist locally. The call panel above the profile also lets you start or stop sharing and disconnect while reading chat. Each dialog has its own draft, history, unread count, attachments, replies and reactions. Server-side access is limited to the pair. Server operators with database access can read messages.
+Click another member, including an offline member, and choose **Написать сообщение**. Use the home icon above the servers to reopen **Личные сообщения**. Its badge counts unread DMs. Drag either sidebar edge to resize it, or double-click to reset. Widths persist locally. The call panel above the profile also lets you start or stop sharing and disconnect while reading chat. Each dialog has its own draft, history, unread count, attachments, replies and reactions. Switching channels keeps pending sends with their draft during the session. Retries reuse the same client UUID, and history can confirm delivery after a timeout. Server-side access is limited to the pair. Server operators with database access can read messages.
 
 Click your name at the bottom left to set a saved status. Online automatically switches to idle after five minutes without system input on all active sessions, subject to OS idle reporting and the 15-second heartbeat. Manual idle stays until changed. DND suppresses chat sounds and desktop alerts while unread counts continue. Invisible appears offline in the roster. Joining voice still exposes your presence to participants in that call. See [proposed improvements](docs/IMPROVEMENTS.md).
 
@@ -184,7 +184,9 @@ A single versioned announcement is distributed through channel sync, normally wi
 
 ### Favorite GIFs
 
-Use GIF next to the emoji button to add a direct HTTPS .gif link or a GIF file up to 16 MiB. Star a GIF in chat to keep it locally per account on this device. Opening the picker loads saved external previews from their original hosts. Those hosts see your IP. Files are saved locally and remain available if the source is deleted. Click a tile to send immediately with the current reply, preserving unsent text and attachments. Links remain links. With API 0.15.1, previously posted GIF files reuse an accessible attachment. Older servers and missing sources fall back to uploading the local copy.
+Use GIF next to the emoji button or star a GIF in chat. API 0.16.0 stores up to 200 private favorites per account (direct HTTPS .gif links and files up to 16 MiB). The client syncs on login and picker open. Existing device favorites are imported automatically, including local files. Each local entry is retired only after server confirmation. Sign in on each device that has old favorites. API 0.15.x keeps device-only storage until upgraded.
+
+Opening the picker loads external previews from their original hosts, which see your IP. Files are fetched with authentication as they enter view. Sending reuses the saved file or posts the original link and preserves your draft. Removing a favorite leaves sent messages intact.
 
 ## Signed desktop updates (0.16.0+)
 
@@ -195,3 +197,7 @@ The Electron main process verifies the exact UTF-8 payload with the bundled Ed25
 Keep electron/update-public.pem in source control. Back up the private signing key offline. The default private path is ../.vibecord-signing/release.pem relative to the repository. Override it with VIBECORD_SIGNING_KEY outside the checkout. Never put it in CI artifacts, the client, the server or Git. A new trust root requires a manual bootstrap. Only a new independent deployment without a key pair should run `node packaging/sign-update.cjs init`.
 
 Bump package.json and package-lock.json before every release. Build from the trusted checkout and place both platform artifacts in release/. Sign locally with `node packaging/sign-update.cjs linux-x64 https://vibe.musiq.su` or substitute win32-x64. The infrastructure runbook docs/desktop-updates.md covers HTTPS setup and the combined signing and SSH publication helper. This signature authenticates client updates. It does not provide Windows Authenticode signing for a manual installation.
+
+### Automated packages
+
+The windows.yml workflow also builds VibeCord-Linux-x64 on pushes to main or a client release branch and on manual runs. The local release operator downloads both artifacts from the same successful main run. Signing and SSH publication remain local. The Linux job verifies the AppImage tool against the pinned checksum before running it and uses its embedded type-2 runtime. If the upstream continuous asset changes, review the new tool and update the pin before retrying. Never skip checksum verification.
