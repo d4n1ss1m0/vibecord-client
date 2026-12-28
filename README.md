@@ -46,7 +46,9 @@ Choose **Окно** and then **Выбрать окно**. Quality options are co
 
 ## Build the standalone packages
 
-On a Linux x86-64 build host, run `npm ci`, `npm run build` and `node --test tests/*.test.cjs`. Use Python 3.11+, NSIS makensis for Windows, and appimagetool with a type-2 x86-64 runtime for Linux. Supply the official Electron ZIP for the platform and the version in package.json. The script checks the archive against the checksums shipped in the locked Electron package and writes the distributable to release/.
+The desktop icons live in `packaging/`. Use `vibecord.png` for windows, notifications and AppImage, `vibecord-tray.png` for the system tray and `vibecord.ico` for the Windows executable, installer and shortcuts.
+
+On a Linux x86-64 build host, run `npm ci`, `npm run build` and `node --test tests/*.test.cjs`. Use Python 3.11+, NSIS makensis and [rcedit 2.0.0](https://github.com/electron/rcedit/releases/tag/v2.0.0) for Windows (set RCEDIT to the executable or a Wine wrapper when cross-building), and appimagetool with a type-2 x86-64 runtime for Linux. Supply the official Electron ZIP for the platform and the version in package.json. The script checks the archive against the checksums shipped in the locked Electron package and writes the distributable to release/.
 
 ```sh
 python3 packaging/build.py win32 --origin "$MEDIA_ORIGIN" --electron-zip "$WINDOWS_ELECTRON_ZIP"

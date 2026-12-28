@@ -17,7 +17,7 @@ function setupTray({app, Tray, Menu, nativeImage}, win, icon) {
   try {
     const image = nativeImage.createFromPath(icon)
     if (image.isEmpty()) return
-    tray = new Tray(image.resize({width:24,height:24}))
+    tray = new Tray(image)
     tray.setToolTip('VibeCord')
     tray.on('click', restore)
     tray.setContextMenu(Menu.buildFromTemplate([

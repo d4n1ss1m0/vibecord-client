@@ -81,7 +81,9 @@ else app.whenReady().then(async () => {
     return (await res.json()).user
   }
   const portal = process.platform === 'linux' && !!(process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland')
-  const icon = path.join(app.getAppPath(), app.isPackaged ? 'vibecord.png' : 'packaging/vibecord.png')
+  const iconDir = app.isPackaged ? app.getAppPath() : path.join(app.getAppPath(), 'packaging')
+  const icon = path.join(iconDir, 'vibecord.png')
+  const trayIcon = path.join(iconDir, 'vibecord-tray.png')
   const background = process.argv.includes(autostartFlag)
   const win = new BrowserWindow({
     show: !background,
@@ -90,7 +92,7 @@ else app.whenReady().then(async () => {
     width: 980, height: 760, backgroundColor: '#171c21',
     webPreferences: { additionalArguments: portal ? ['--vibecord-wayland'] : [], preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
-  const trayReady = require('./tray.cjs').setupTray(require('electron'),win,icon)
+  const trayReady = require('./tray.cjs').setupTray(require('electron'),win,trayIcon)
   if (background && !trayReady) win.show()
   const wc = win.webContents
   const trusted = frame => !win.isDestroyed() && frame && frame === wc.mainFrame && frame.url === page
@@ -111,7 +113,7 @@ else app.whenReady().then(async () => {
   setupAutostart({ipcMain,trusted,app,shell,origin:api.origin})
   require('./developer.cjs').setupDeveloper({ipcMain,trusted,token:()=>sessionToken,request})
   const stopPlayer = attachmentPlayer.setupPlayer({protocol,ipcMain,wc,trusted,api,token:()=>sessionToken})
-  const stopChat = setupChat({ ipcMain, wc, trusted, api, token: () => sessionToken, request })
+  const stopChat = setupChat({ ipcMain, wc, trusted, api, icon, token: () => sessionToken, request })
   const shortcut = () => micShortcut(globalShortcut, key => {
     if (!wc.isDestroyed() && trusted(wc.mainFrame)) wc.send('voice:toggle', key)
   })
@@ -125,7 +127,7 @@ else app.whenReady().then(async () => {
   wc.on('render-process-gone', clearShortcuts)
   wc.on('destroyed', clearShortcuts)
   app.on('will-quit', clearShortcuts)
-  require('./pip.cjs').setupPip(wc,trusted,ipcMain)
+  require('./pip.cjs').setupPip(wc,trusted,ipcMain,icon)
   wc.on('will-navigate', event => event.preventDefault())
   const ses = session.defaultSession
   ses.webRequest.onBeforeRequest({ urls: ['https://*/*', 'wss://*/*', 'http://*/*', 'ws://*/*'] }, (details, cb) => {

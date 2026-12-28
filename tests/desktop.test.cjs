@@ -12,15 +12,16 @@ test('tray hides immediately without prompting, restores a hidden window and let
   let tray, menu, prompts=0, hidden=0, focused=0, prevented=0, destroyed=false
   app.quit=()=>{ app.emit('before-quit'); win.emit('close',event); app.emit('will-quit') }
   Object.assign(win,{webContents:{isCrashed:()=>false},hide(){hidden++},show(){},focus(){focused++},isDestroyed:()=>false,isMinimized:()=>false})
+  const trayIcon={isEmpty:()=>false}
   class Tray extends EventEmitter {
-    constructor(){super();tray=this}
+    constructor(image){super();assert.equal(image,trayIcon);tray=this}
     setToolTip(){}
     setContextMenu(items){menu=items}
     isDestroyed(){return destroyed}
     destroy(){destroyed=true}
   }
   setupTray({app,Tray,Menu:{buildFromTemplate:items=>items},
-    nativeImage:{createFromPath:()=>({isEmpty:()=>false,resize(){}})},
+    nativeImage:{createFromPath:path=>{assert.equal(path,"test.png");return trayIcon}},
     dialog:{showMessageBox:async()=>({response:prompts++ ? 0 : 2})}},win,'test.png')
   const event={preventDefault(){prevented++}}
   const close=()=>win.listeners('close')[0](event)
@@ -56,7 +57,7 @@ test('only allow the trusted local viewer to open a single blank PiP window',()=
   const wc = new EventEmitter()
   wc.setWindowOpenHandler=fn=>wc.open=fn
   let fullscreen, full=false
-  setupPip(wc,frame=>frame==='trusted',{handle:(_,fn)=>fullscreen=fn})
+  setupPip(wc,frame=>frame==='trusted',{handle:(_,fn)=>fullscreen=fn},"app.png")
   const target={url:'about:blank',frameName:'vibecord-pip'}
   assert.equal(wc.open(target).action,'deny')
   wc.mainFrame='trusted'
@@ -65,6 +66,7 @@ test('only allow the trusted local viewer to open a single blank PiP window',()=
   const options=wc.open(target).overrideBrowserWindowOptions
   assert.ok(options.alwaysOnTop && options.fullscreenable)
   assert.equal(options.frame,false)
+  assert.equal(options.icon,"app.png")
   const child=new EventEmitter()
   let closed=false
   Object.assign(child,{isFullScreen:()=>full,setFullScreen:v=>full=v,setMenu(){},setAlwaysOnTop(){},isDestroyed:()=>closed,destroy(){closed=true},
