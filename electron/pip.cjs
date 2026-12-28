@@ -1,5 +1,5 @@
 // The viewer copies a video track into a same-origin blank document. No URL from chat is allowed.
-function setupPip(wc, trusted, ipcMain) {
+function setupPip(wc, trusted, ipcMain, icon) {
   let child
   function close() {
     if (child && !child.isDestroyed()) child.destroy()
@@ -16,7 +16,7 @@ function setupPip(wc, trusted, ipcMain) {
   wc.setWindowOpenHandler(({url,frameName}) => {
     if (!trusted(wc.mainFrame) || url !== 'about:blank' || frameName !== 'vibecord-pip' || child) return {action:'deny'}
     return {action:'allow',overrideBrowserWindowOptions:{
-      title:'VibeCord',width:480,height:270,useContentSize:true,minWidth:240,minHeight:135,
+      icon,title:'VibeCord',width:480,height:270,useContentSize:true,minWidth:240,minHeight:135,
       alwaysOnTop:true,autoHideMenuBar:true,frame:false,fullscreenable:true,backgroundColor:'#08090c'
     }}
   })

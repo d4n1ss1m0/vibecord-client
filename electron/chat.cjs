@@ -1,6 +1,6 @@
 // Tickets and bearer credentials stay in the main process. Events only invalidate history.
 const { memberID } = require('./presence.cjs')
-function setupChat({ ipcMain, wc, trusted, api, token, request }) {
+function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
   let socket, retry, watchdog, generation = 0
   function stop() {
     generation++
@@ -138,7 +138,7 @@ function setupChat({ ipcMain, wc, trusted, api, token, request }) {
     if (!Notification.isSupported() || Date.now()-lastNotice<1500) return
     lastNotice=Date.now()
     const session=token()
-    const notice=new Notification({title:'VibeCord',body:mention===true?'Вас упомянули в чате':'Новое сообщение в чате',silent:true})
+    const notice=new Notification({icon,title:'VibeCord',body:mention===true?'Вас упомянули в чате':'Новое сообщение в чате',silent:true})
     notice.on('click',()=>{
       if(wc.isDestroyed()||!trusted(wc.mainFrame)||session!==token()) return
       const win=BrowserWindow.fromWebContents(wc)

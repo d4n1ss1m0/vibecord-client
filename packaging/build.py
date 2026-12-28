@@ -40,6 +40,7 @@ def bundle_app(runtime, version, origin):
     if (runtime / "electron.exe").exists() and not (app / "electron/bin/vibecord-window-audio.exe").is_file():
         raise ValueError("Build native/windows-audio with CMake and copy the executable to electron/bin first")
     shutil.copy2(PACK / "vibecord.png", app)
+    shutil.copy2(PACK / "vibecord-tray.png", app)
     notices = []
     packages = json.loads((ROOT / "package-lock.json").read_text())["packages"]
     for folder, package in packages.items():
@@ -55,6 +56,8 @@ def bundle_app(runtime, version, origin):
 def make_windows(temp, runtime, output, version):
     (runtime / "electron.exe").rename(runtime / "VibeCord.exe")
     shutil.copy2(PACK / "vibecord.ico", runtime)
+    subprocess.run([os.environ.get("RCEDIT", "rcedit"), str(runtime / "VibeCord.exe"),
+                    "--set-icon", str(PACK / "vibecord.ico")], check=True)
     cleanup = temp / "cleanup.nsh"
     with cleanup.open("w") as fp:
         for path in sorted(runtime.rglob("*"), reverse=True):

@@ -39,6 +39,8 @@ jobs:
           MEDIA_ORIGIN: ${{ inputs.origin || 'https://vibe.musiq.su' }}
         run: |
           choco install nsis --yes --no-progress
+          $env:RCEDIT = Join-Path $env:RUNNER_TEMP "rcedit-x64.exe"
+          Invoke-WebRequest "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile $env:RCEDIT
           $env:PATH += ";C:\Program Files (x86)\NSIS"
           $version = (Get-Content package.json | ConvertFrom-Json).devDependencies.electron
           $archive = "electron-v$version-win32-x64.zip"
