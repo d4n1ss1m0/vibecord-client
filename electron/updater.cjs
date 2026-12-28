@@ -46,28 +46,58 @@ async function download(url,file,m,progress) {
   } finally {await fs.rm(temp,{force:true})}
 }
 
-async function replaceAppImage(app,file,m,inCall) {
+async function replaceAppImage(app,file,m,inCall,origin) {
   const current=await fs.realpath(process.env.APPIMAGE)
   if(!path.isAbsolute(process.env.APPIMAGE) || !current.endsWith('.AppImage'))throw Error('install')
+  const target=path.join(path.dirname(current),path.basename(file))
+  if(path.dirname(target)!==path.dirname(current) || !path.basename(target).endsWith('.AppImage'))throw Error('install')
+  if(target===current)throw Error('install')
   const original=await fs.open(current,'r')
   try {
     const header=Buffer.alloc(11)
     await original.read(header)
     if(header.toString('hex',0,4)!=='7f454c46' || header.toString('hex',8)!=='414902')throw Error('install')
   } finally {await original.close()}
-  const temp=current+'.'+randomUUID()+'.part'
+  const temp=target+'.'+randomUUID()+'.part'
   const backup=current+'.previous-'+app.getVersion()
+  const oldAutostart=require('./autostart.cjs').createAutostart({app,origin,env:{...process.env,APPIMAGE:current}})
+  const newAutostart=require('./autostart.cjs').createAutostart({app,origin,env:{...process.env,APPIMAGE:target}})
+  let createdBackup=false
   try {
-    await fs.copyFile(file,temp,constants.COPYFILE_EXCL)
-    if(!await verified(temp,m))throw Error('integrity')
-    await fs.chmod(temp,(await fs.stat(current)).mode & 0o777)
-    if(inCall())return false
-    await fs.link(current,backup)
+    let targetExists=false
     try {
-      await fs.rename(temp,current)
+      targetExists=true
+      if(!await verified(target,m))throw Error('target_exists')
+    } catch(e) {if(e.code==='ENOENT')targetExists=false; else throw e}
+    if(!targetExists){
+      await fs.copyFile(file,temp,constants.COPYFILE_EXCL)
+      if(!await verified(temp,m))throw Error('integrity')
+      await fs.chmod(temp,(await fs.stat(current)).mode & 0o777)
+    }
+    if(inCall())return false
+    try {await fs.link(current,backup); createdBackup=true}
+    catch(e){
+      if(e.code!=='EEXIST' || await digest(backup)!==await digest(current))throw e
+    }
+    try {
+      if(!targetExists)await fs.rename(temp,target)
     } catch(e){await fs.unlink(backup); throw e}
-    try {app.relaunch({execPath:current,args:[]})}
-    catch(e){await fs.rename(backup,current); throw e}
+    let autostartUpdated=false
+    try {
+      if(await oldAutostart()){
+        await newAutostart(true)
+        autostartUpdated=true
+      }
+      app.relaunch({execPath:target,args:[]})
+      // The old image is retained under the rollback name created above.
+      // Remove its original versioned name so future launches use the new one.
+      await fs.unlink(current).catch(()=>{})
+    } catch(e){
+      if(autostartUpdated)await oldAutostart(true).catch(()=>{})
+      if(!targetExists)await fs.rm(target,{force:true})
+      if(createdBackup)await fs.rm(backup,{force:true})
+      throw e
+    }
     return true
   } finally {
     await fs.rm(temp,{force:true})
@@ -117,7 +147,7 @@ function setupUpdater({app,ipcMain,api,wc,trusted,inCall,packaged}) {
       if(!await verified(file,m))throw Error('integrity')
       if(inCall())return report('ready',{version:m.version})
       if(process.platform==='linux'){
-        if(!await replaceAppImage(app,file,m,inCall))return report('ready',{version:m.version})
+        if(!await replaceAppImage(app,file,m,inCall,api.origin))return report('ready',{version:m.version})
       }
       else app.relaunch({execPath:file,args:['/S','/VibeUpdate']})
       app.quit()
@@ -145,4 +175,4 @@ function setupUpdater({app,ipcMain,api,wc,trusted,inCall,packaged}) {
     setInterval(check,6*60*60*1000).unref()
   }
 }
-module.exports={setupUpdater}
+module.exports={setupUpdater,replaceAppImage}
