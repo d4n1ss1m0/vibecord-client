@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, toRef, watch } from 'vue'
 import { completion, mergeMessages, suggestions, type Draft, type Reaction, type Emojis, type Reply, type Channel, type Member, type Message } from './chat'
 import { useTyping } from './typing'
 import GifPicker from './GifPicker.vue'
@@ -27,9 +27,12 @@ const olderAvailable = ref(false)
 const list = ref<HTMLElement>()
 const input = ref<HTMLTextAreaElement>()
 const channel=props.channel.id
-const saved=props.drafts.get(channel)
-const draft = ref(saved?.text??'')
-const file=ref<File|undefined>(saved?.file)
+// The request can outlive this view when switching channels.
+const drafts=props.drafts
+const composer:Draft=drafts.get(channel) ?? shallowReactive({text:'',sending:false,error:''})
+drafts.set(channel,composer)
+const draft=toRef(composer,'text')
+const file=toRef(composer,'file')
 const picker=ref<HTMLInputElement>()
 const progress=ref(0)
 function attach(item?:File){
@@ -49,16 +52,15 @@ function followImage(){
 const caret = ref(0)
 const choice = ref(0)
 const dismissed = ref(false)
-const sending = ref(false)
+const sending=toRef(composer,'sending')
 const loading = ref(true)
 const more = ref(false)
 const paging = ref(false)
 const failure = ref('')
-const sendError = ref('')
+const sendError=toRef(composer,'error')
 let lastRead='', reading=false
 let cursor = '', disposed = false, running = false, again = false
 const gifs=useGifs()
-let pending: {gif?:Gif,id:string,text:string,file?:File,reply?:string} | undefined
 let unsubscribe: (()=>void) | undefined
 let timer: ReturnType<typeof setInterval>
 const atBottom = ref(true)
@@ -66,7 +68,7 @@ const mentioning = computed(() => dismissed.value ? undefined : completion(draft
 const matches = computed(() => mentioning.value ? suggestions(props.channel.kind==='dm'?props.members.filter(p=>p.id===props.channel.peer_id||p.id===props.user.id):props.members,mentioning.value.query) : [])
 const clock = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit'})
 const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'})
-const reply=ref<Reply|undefined>(saved?.reply)
+const reply=toRef(composer,'reply')
 const emojiPanel=ref<InstanceType<typeof EmojiPicker>>()
 const catalog=ref<Emojis>({standard:'😀 😂 🤣 😊 😍 😎 😭 🤔 😡 😅 😴 🤡 💀 👀 👍 👎 👏 🙏 ❤️ 🔥 🎉 🚀 💯 ✅ ❌'.split(' '),custom:{}})
 const reactions=ref<Record<string,Reaction[]>>({})
@@ -120,7 +122,7 @@ function replaceLoaded(items:Message[]) {
   if (reply.value) {
     const parent = changes.get(reply.value.id)
     if (parent?.deleted) reply.value = undefined
-    else if (parent) reply.value.text = (parent.text==='📎' && parent.file ? parent.file.name : parent.text).slice(0,160)
+    else if (parent) reply.value={...reply.value,text:(parent.text==='📎' && parent.file ? parent.file.name : parent.text).slice(0,160)}
   }
   void nextTick(followImage)
 }
@@ -284,6 +286,7 @@ async function refresh() {
       const batch = page.messages
       if (first) more.value = page.more
       if (batch.length) {
+        confirmFromHistory(batch)
         cursor = batch[batch.length-1].id
         const merged = mergeMessages(recent.value,batch)
         if (merged.length > 300) {
@@ -358,12 +361,29 @@ async function newer() {
   } catch(e) { failure.value = errorText(e) }
   finally { paging.value = false }
 }
+function confirmSend(pending:NonNullable<Draft['pending']>) {
+  if(composer.pending?.id!==pending.id)return
+  if(reply.value?.id===pending.reply)reply.value=undefined
+  if(!pending.gifKey){
+    if(file.value===pending.file)file.value=undefined
+    if(draft.value.trim()===pending.text)draft.value=''
+  }
+  composer.pending=undefined
+  sendError.value=''
+}
+function confirmFromHistory(batch:Message[]) {
+  const pending=composer.pending
+  if(pending && !sending.value && batch.some(m=>m.author.id===props.user.id && m.client_id===pending.id))
+    confirmSend(pending)
+}
 async function send(gif?:Gif) {
   const text = gif ? gif.href ?? '' : draft.value.trim()
   const item=gif ? undefined : file.value
-  if ((!text && !item && !gif?.blob) || sending.value || [...text].length > 2000) return
-  if (pending?.text !== text || pending.file!==item || pending.gif!==gif || pending.reply!==reply.value?.id)
-    pending = { id:crypto.randomUUID(), text, file:item,gif,reply:reply.value?.id }
+  if ((!text && !item && !gif?.blob && !gif?.source) || sending.value || [...text].length > 2000) return
+  let pending=composer.pending
+  if (pending?.text !== text || pending.file!==item || pending.gifKey!==gif?.key || pending.reply!==reply.value?.id)
+    pending = { id:crypto.randomUUID(), text, file:item,gifKey:gif?.key,reply:reply.value?.id }
+  composer.pending=pending
   progress.value=0
   typing.stop()
   sending.value = true
@@ -387,25 +407,22 @@ async function send(gif?:Gif) {
         m=await api.upload(channel,id,text,gif?.name??item!.name,bytes,parent)
       }else m=await api.send(id,text,channel,parent)
     }
+    confirmSend(pending)
+    if(disposed)return
     if(gif)gifs.sent(gif,m.file?.id)
-    if (disposed) {
-      const old=props.drafts.get(channel)
-      if(!gif&&old?.text.trim()===text&&old.file===item&&old.reply?.id===pending.reply)props.drafts.delete(channel)
-      return
-    }
-    reply.value=undefined
-    if(!gif)file.value=undefined
     emit('changed')
     recent.value = mergeMessages(recent.value,[m]).slice(-300)
-    if (!gif && draft.value.trim() === text) draft.value = ''
     input.value?.focus()
-    pending = undefined
     await nextTick()
     bottom()
     void refresh()
   } catch(e) { sendError.value = errorText(e) }
-  finally { sending.value = false }
+  finally { sending.value=false }
 }
+// A remounted channel may have received the message before the POST timed out.
+watch(sending,active=>{
+  if(!active && composer.pending)confirmFromHistory(recent.value)
+})
 function updateCaret() {
   caret.value = input.value?.selectionStart ?? 0
   choice.value = 0
@@ -446,7 +463,7 @@ watch(() => props.visible, async open => {
 })
 watch(()=>props.channel.latest,()=>void refresh())
 onMounted(() => {
-  unsubscribe = window.mediaSpike.chat.onProgress((id,n)=>{if(id===pending?.id)progress.value=n})
+  unsubscribe = window.mediaSpike.chat.onProgress((id,n)=>{if(id===composer.pending?.id)progress.value=n})
   if(props.visible)input.value?.focus()
   window.addEventListener('focus',focus)
   timer = setInterval(()=>{
@@ -459,8 +476,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   clearTimeout(flash)
-  if(draft.value||file.value||reply.value)props.drafts.set(channel,{text:draft.value,file:file.value,reply:reply.value})
-  else props.drafts.delete(channel)
+  if(!sending.value && !composer.pending && !draft.value && !file.value && !reply.value)
+    drafts.delete(channel)
   disposed = true
   clearInterval(timer)
   window.removeEventListener('focus',focus)

@@ -97,9 +97,20 @@ const onlineUsers = computed(() => {
     else users.push({ ...authUser.value, online: true, room: activeRoom.value, sharing: sharing.value, watching: [], microphone_muted: joined.value && !mic.value, deafened: joined.value && deaf.value })
   }
   if (joined.value) for (const participant of people.value) {
-    const member = users.find(person => person.id === participant.id || person.username === participant.id)
-    if (member) Object.assign(member, { room: activeRoom.value, sharing: participant.screen })
-    else if (!presenceUsers.value.some(p=>p.id===participant.id||p.username===participant.id)) users.push({ id: participant.id, username: participant.id, nickname: participant.name, role: 'member', online: true, room: activeRoom.value, sharing: participant.screen, watching: [], microphone_muted: false, deafened: false })
+    const matches=(person:{id:string,username:string})=>person.id===participant.id||person.username===participant.id
+    // LiveKit's participant list is authoritative for the room currently joined.
+    // Invisible members are intentionally absent from the API's online roster,
+    // but their active voice connection must still appear in this room.
+    const member=presenceUsers.value.find(matches)
+    const voiceUser=users.find(matches)
+    const visibleState=member?.status==='invisible'||member?.mode==='invisible'
+      ? {status:'online' as const,mode:'online' as const}
+      : {}
+    if (voiceUser) Object.assign(voiceUser,{...visibleState,online:true,room:activeRoom.value,sharing:participant.screen})
+    else users.push({
+      ...(member??{id:participant.id,username:participant.id,nickname:participant.name,role:'member' as const,watching:[],microphone_muted:false,deafened:false}),
+      ...visibleState,online:true,room:activeRoom.value,sharing:participant.screen
+    })
   }
   return users
 })

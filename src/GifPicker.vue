@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {ref,watch,computed} from 'vue'
+import FavoriteGifPreview from './FavoriteGifPreview.vue'
 import {useGifs,type Gif} from './gifs'
 const props=defineProps<{disabled:boolean}>()
 const emit=defineEmits<{pick:[gif:Gif]}>()
-const {items,error,addLink,addFile,remove}=useGifs()
+const {items,error,status,refresh,addLink,addFile,remove}=useGifs()
 const panel=ref<HTMLElement>(),picker=ref<HTMLInputElement>()
 const visible=ref(false), busy=ref(false), link=ref(''),filter=ref('')
 const urls=ref(new Map<string,string>())
@@ -21,6 +22,7 @@ function open(e:MouseEvent){
   if(el.matches(':popover-open')){el.hidePopover();return}
   const box=(e.currentTarget as HTMLElement).getBoundingClientRect()
   el.showPopover()
+  void refresh()
   el.style.left=Math.max(8,box.right-el.offsetWidth)+'px'
   el.style.bottom=(innerHeight-box.top+10)+'px'
 }
@@ -28,7 +30,7 @@ async function change(action:()=>Promise<void>){
   error.value=''
   busy.value=true
   try{await action();filter.value='';failed.value.clear()}
-  catch(e){error.value=e instanceof Error && e.message==='link'?'Нужна прямая HTTPS-ссылка на .gif.':e instanceof Error && e.message==='file'?'Выберите GIF до 16 МБ.':'Не удалось изменить избранное. Проверьте свободное место.'}
+  catch(e){error.value=e instanceof Error && e.message==='link'?'Нужна прямая HTTPS-ссылка на .gif.':e instanceof Error && e.message==='file'?'Выберите GIF до 16 МБ.':'Не удалось изменить избранное. Проверьте подключение и лимит в 200 GIF.'}
   finally{busy.value=false}
 }
 function selectFile(){
@@ -52,7 +54,8 @@ function selectFile(){
     <div v-if="visible && matches.length" class="gif-grid">
       <div v-for="g in matches" :key="g.key" class="gif-tile">
         <button class="gif-send" :disabled="props.disabled || busy" :title="'Отправить · '+g.name" @click="panel?.hidePopover();emit('pick',g)">
-          <img v-if="!failed.has(g.key)" loading="lazy" referrerpolicy="no-referrer" :src="g.href || urls.get(g.key)" :alt="g.name" @error="failed.add(g.key)">
+          <FavoriteGifPreview v-if="g.favoriteID && g.source" :key="g.source" :id="g.source" :name="g.name" />
+          <img v-else-if="!failed.has(g.key)" loading="lazy" referrerpolicy="no-referrer" :src="g.href || urls.get(g.key)" :alt="g.name" @error="failed.add(g.key)">
           <span v-else>{{g.name}}</span>
           <small v-if="g.href">↗</small>
         </button>
@@ -60,7 +63,7 @@ function selectFile(){
       </div>
     </div>
     <p v-else>{{items.length?'Ничего не найдено':'Нажмите ☆ на GIF в чате или добавьте свою по ссылке или файлом.'}}</p>
-    <footer>На этом устройстве · {{items.length?'Нажмите на GIF для отправки':'Файлы до 16 МБ'}}</footer>
+    <footer>{{status}} · {{items.length?'Нажмите на GIF для отправки':'Файлы до 16 МБ'}}</footer>
     <footer v-if="link">Превью по ссылке загружается с внешнего сайта.</footer>
   </div>
 </template>

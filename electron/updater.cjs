@@ -46,31 +46,78 @@ async function download(url,file,m,progress) {
   } finally {await fs.rm(temp,{force:true})}
 }
 
-async function replaceAppImage(app,file,m,inCall) {
+// Start outside the temporary AppImage mount. The pipe closes on process exit,
+// after Electron releases its single-instance lock.
+async function restartLinux(target) {
+  const {spawn}=require('node:child_process')
+  const {once}=require('node:events')
+  const env={...process.env}
+  for(const key of ['APPIMAGE','APPDIR','ARGV0','OWD','APPIMAGE_MOUNT_DIR'])delete env[key]
+  const child=spawn('/bin/sh',['-c','read -r unused || exec "$1"','vibecord-restart',target],{
+    detached:true,env,cwd:path.dirname(target),stdio:['pipe','ignore','ignore']
+  })
+  await once(child,'spawn')
+  child.stdin.unref()
+  child.unref()
+}
+
+async function replaceAppImage(app,file,m,inCall,origin,restart=restartLinux) {
   const current=await fs.realpath(process.env.APPIMAGE)
   if(!path.isAbsolute(process.env.APPIMAGE) || !current.endsWith('.AppImage'))throw Error('install')
+  // Keep custom filenames and migrate the old distribution name only once.
+  const migrate=/^VibeCord-\d+\.\d+\.\d+-x86_64\.AppImage$/.test(path.basename(current))
+  const target=migrate ? path.join(path.dirname(current),'VibeCord.AppImage') : current
   const original=await fs.open(current,'r')
   try {
     const header=Buffer.alloc(11)
     await original.read(header)
     if(header.toString('hex',0,4)!=='7f454c46' || header.toString('hex',8)!=='414902')throw Error('install')
   } finally {await original.close()}
-  const temp=current+'.'+randomUUID()+'.part'
+  const temp=target+'.'+randomUUID()+'.part'
   const backup=current+'.previous-'+app.getVersion()
+  const {createAutostart}=require('./autostart.cjs')
+  const startup=image=>createAutostart({app,origin,env:{...process.env,APPIMAGE:image}})
+  const alias=temp+'.link'
+  let installed=false, changedStartup=false, linked=false
   try {
     await fs.copyFile(file,temp,constants.COPYFILE_EXCL)
     if(!await verified(temp,m))throw Error('integrity')
-    await fs.chmod(temp,(await fs.stat(current)).mode & 0o777)
+    await fs.chmod(temp,((await fs.stat(current)).mode & 0o777) | 0o100)
     if(inCall())return false
     await fs.link(current,backup)
-    try {
+    linked=true
+    if(migrate){
+      // Exclusive creation protects another installation in this directory.
+      await fs.link(temp,target)
+      installed=true
+      await fs.symlink(path.basename(target),alias)
+      const enabled=await startup(current)().catch(error=>{
+        if(error.message==='external_autostart')return false
+        throw error
+      })
+      if(enabled){
+        await startup(target)(true)
+        changedStartup=true
+      }
+      // Old desktop shortcuts still resolve to the current release.
+      await fs.rename(alias,current)
+    }else{
       await fs.rename(temp,current)
-    } catch(e){await fs.unlink(backup); throw e}
-    try {app.relaunch({execPath:current,args:[]})}
-    catch(e){await fs.rename(backup,current); throw e}
+      installed=true
+    }
+    await restart(target)
     return true
+  } catch(error) {
+    if(changedStartup)await startup(current)(true)
+    if(linked){
+      if(installed && (!migrate || (await fs.lstat(current)).isSymbolicLink()))await fs.rename(backup,current)
+      else await fs.unlink(backup)
+    }
+    if(migrate && installed)await fs.unlink(target)
+    throw error
   } finally {
     await fs.rm(temp,{force:true})
+    await fs.rm(alias,{force:true})
   }
 }
 
@@ -117,7 +164,7 @@ function setupUpdater({app,ipcMain,api,wc,trusted,inCall,packaged}) {
       if(!await verified(file,m))throw Error('integrity')
       if(inCall())return report('ready',{version:m.version})
       if(process.platform==='linux'){
-        if(!await replaceAppImage(app,file,m,inCall))return report('ready',{version:m.version})
+        if(!await replaceAppImage(app,file,m,inCall,api.origin))return report('ready',{version:m.version})
       }
       else app.relaunch({execPath:file,args:['/S','/VibeUpdate']})
       app.quit()
@@ -145,4 +192,4 @@ function setupUpdater({app,ipcMain,api,wc,trusted,inCall,packaged}) {
     setInterval(check,6*60*60*1000).unref()
   }
 }
-module.exports={setupUpdater}
+module.exports={setupUpdater,replaceAppImage,restartLinux}

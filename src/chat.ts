@@ -1,5 +1,8 @@
 export type Reply = {id:string,author:string,text:string}
-export type Draft = {text:string,file?:File,reply?:Reply}
+export type Draft = {
+  text:string, file?:File, reply?:Reply, sending:boolean, error:string
+  pending?:{id:string,text:string,file?:File,gifKey?:string,reply?:string}
+}
 export type Reaction = {message:string,emoji:string,users:string[]}
 export type Emojis = {standard:string[],custom:Record<string,string>}
 export type Member = {role?:string,id:string, username:string, nickname:string}
