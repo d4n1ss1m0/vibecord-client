@@ -76,7 +76,7 @@ function createAutostart({app, shell, origin, platform=process.platform, exe=pro
     const linuxPath = path.posix
     const launcher = env.APPIMAGE && linuxPath.isAbsolute(env.APPIMAGE)
       ? env.APPIMAGE : linuxPath.resolve(linuxPath.dirname(exe),'../../../AppRun')
-    const args = app.isPackaged ? ['/usr/bin/env',launcher] : ['/usr/bin/env','MEDIA_ORIGIN='+origin,exe,app.getAppPath()]
+    const args = app.isPackaged || (env.APPIMAGE && linuxPath.isAbsolute(env.APPIMAGE)) ? ['/usr/bin/env',launcher] : ['/usr/bin/env','MEDIA_ORIGIN='+origin,exe,app.getAppPath()]
     return ['[Desktop Entry]','Type=Application','Name=VibeCord',marker,
       'Exec='+[...args,flag].map(quote).join(' '),'Terminal=false',''].join('\n')
   }
