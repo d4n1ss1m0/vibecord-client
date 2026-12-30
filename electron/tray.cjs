@@ -1,7 +1,21 @@
-function setupTray({app, Tray, Menu, nativeImage}, win, icon) {
+const {execFile} = require('node:child_process')
+
+// Electron can construct a Tray even when no panel is displaying indicators.
+function linuxTrayHost(run = execFile) {
+  return new Promise(resolve => {
+    run('gdbus', ['call', '--session', '--dest', 'org.kde.StatusNotifierWatcher',
+      '--object-path', '/StatusNotifierWatcher', '--method', 'org.freedesktop.DBus.Properties.Get',
+      'org.kde.StatusNotifierWatcher', 'IsStatusNotifierHostRegistered'],
+      {timeout:1500, maxBuffer:4096}, (error, output) => resolve(!error && output.trim() === '(<true>,)'))
+  })
+}
+
+function setupTray({app, Tray, Menu, nativeImage}, win, icon, checkHost) {
+  let revision = 0
   let tray, quitting = false
   function restore() {
-    if (win.isDestroyed()) return
+    if (quitting || win.isDestroyed()) return
+    revision++
     if (win.isMinimized()) win.restore()
     win.show()
     win.focus()
@@ -30,13 +44,28 @@ function setupTray({app, Tray, Menu, nativeImage}, win, icon) {
     return
   }
   win.on('query-session-end', () => { quitting = true })
-  function hideInTray(event) {
-    if (quitting || !tray || tray.isDestroyed() || win.webContents.isCrashed()) return
+  function usable() {
+    return !quitting && tray && !tray.isDestroyed() && !win.isDestroyed() && !win.webContents.isCrashed()
+  }
+  async function hideInTray(event) {
+    if (!usable()) return
     event?.preventDefault()
-    win.hide()
+    const current = ++revision
+    const available = !checkHost || await checkHost()
+    if (current !== revision || !usable()) return
+    if (available) win.hide()
+    else if (event) app.quit()
+    // A regular minimize remains accessible from the taskbar without a host.
   }
   win.on('close', hideInTray)
   win.on('minimize', () => hideInTray())
+  win.on('restore', () => { revision++ })
+  if (checkHost && !win.isVisible()) {
+    const current = revision
+    void checkHost().then(available => {
+      if (!available && current === revision && usable()) win.show()
+    })
+  }
   return true
 }
-module.exports = {setupTray}
+module.exports = {setupTray, linuxTrayHost}

@@ -112,3 +112,40 @@ test('PiP follows video only, switches owners and releases the window without st
   assert.equal(video.srcObject,null)
   assert.equal(releases,2)
 })
+
+test('Linux tray requires a registered panel, including at automatic startup',async()=>{
+  const {linuxTrayHost}=require('../electron/tray.cjs')
+  for(const [error,output,expected] of [[null,'(<true>,)\n',true],[null,'(<false>,)',false],[Error('ENOENT'),'',false]]) {
+    assert.equal(await linuxTrayHost((cmd,args,opts,done)=>{
+      assert.equal(cmd,'gdbus')
+      assert.equal(args.at(-1),'IsStatusNotifierHostRegistered')
+      done(error,output)
+    }),expected)
+  }
+  let visible=false, quits=0, host=false
+  const app=Object.assign(new EventEmitter(),{quit(){quits++}})
+  const win=Object.assign(new EventEmitter(),{
+    isDestroyed:()=>false, isVisible:()=>visible, isMinimized:()=>false, focus(){},
+    show(){visible=true}, hide(){visible=false}, webContents:{isCrashed:()=>false}
+  })
+  class Tray extends EventEmitter {
+    setToolTip(){} setContextMenu(){} isDestroyed(){return false}
+  }
+  setupTray({app,Tray,Menu:{buildFromTemplate:items=>items},
+    nativeImage:{createFromPath:()=>({isEmpty:()=>false})}},win,'test.png',async()=>host)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(visible,true)
+  await win.listeners('minimize')[0]()
+  assert.equal(visible,true)
+  const close=()=>win.listeners('close')[0]({preventDefault(){}})
+  await close()
+  assert.equal(quits,1)
+  host=true
+  await close()
+  assert.equal(visible,false)
+  app.emit('second-instance')
+  const closing=close()
+  app.emit('second-instance')
+  await closing
+  assert.equal(visible,true)
+})

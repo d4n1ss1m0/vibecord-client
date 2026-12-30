@@ -592,6 +592,7 @@ button.channel-member:hover,button.member-item:hover { background:#ffffff0b }
 .chat .message-text.emoji-only { font-size:36px; line-height:1.32; overflow-wrap:anywhere }
 .emoji-only .inline-emoji { width:1.12em; height:1.12em }
 .session-warning { display:flex; align-items:center; gap:10px; padding:8px 14px; background:#392e22; color:#ffdaae; font-size:13px }
+.session-warning button.retry-save { white-space:nowrap; font-size:13px; text-decoration:underline }
 .session-warning button { margin-left:auto; background:transparent; color:inherit; font-size:18px }
 .chat .message-actions .remove-message { color:#ff828c }
 .chat .message-actions .remove-message:hover { background:#522831 }

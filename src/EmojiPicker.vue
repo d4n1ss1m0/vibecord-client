@@ -1,12 +1,26 @@
 <script setup lang="ts">
-import {nextTick,ref} from 'vue'
+import {nextTick,ref,shallowRef,watchEffect} from 'vue'
+import {prepareEmoji,type EmojiImage} from './emojiImage'
 import type {Emojis} from './chat'
 const props=defineProps<{server?:string,catalog:Emojis,admin:boolean}>()
 const emit=defineEmits<{pick:[token:string,message:string],added:[]}>()
 const panel=ref<HTMLElement>()
 const target=ref('')
 const editing=ref(false)
-const name=ref(''),image=ref(''),error=ref('')
+const name=ref(''),image=shallowRef<EmojiImage>(),error=ref('')
+const preview=ref<HTMLCanvasElement>()
+watchEffect(cleanup=>{
+  const animation=image.value?.animation,ctx=preview.value?.getContext('2d')
+  if(!animation || !ctx)return
+  let index=0,timer:number
+  function draw(){
+    ctx!.putImageData(animation!.frames[index],0,0)
+    timer=window.setTimeout(draw,animation!.delays[index])
+    index=(index+1)%animation!.frames.length
+  }
+  draw()
+  cleanup(()=>window.clearTimeout(timer))
+})
 const busy=ref(false)
 async function open(event:MouseEvent,id=''){
   const anchor=(event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -23,47 +37,61 @@ function pick(value:string){
   panel.value?.hidePopover()
   emit('pick',value,target.value)
 }
-async function prepare(event:Event){
-  const file=(event.target as HTMLInputElement).files?.[0]
-  image.value=error.value=''
-  if(!file)return
+function choose(event:Event){
+  const input=event.target as HTMLInputElement
+  const file=input.files?.[0]
+  input.value=''
+  if(file)void prepare(file)
+}
+async function prepare(source:File){
+  if(busy.value)return
   busy.value=true
+  image.value=undefined
+  error.value=''
   try{
-    if(!['image/png','image/webp','image/jpeg'].includes(file.type)||file.size>5242880)throw Error()
-    const img=await createImageBitmap(file)
-    const canvas=document.createElement('canvas')
-    canvas.width=canvas.height=64
-    const scale=64/Math.max(img.width,img.height)
-    const w=img.width*scale,h=img.height*scale
-    canvas.getContext('2d')!.drawImage(img,(64-w)/2,(64-h)/2,w,h)
-    img.close()
-    image.value=canvas.toDataURL('image/png').split(',')[1]
-  }catch{error.value='Выберите PNG, JPEG или WebP до 5 МБ.'}
-  finally{busy.value=false}
+    image.value=await prepareEmoji(source)
+    const suggestion=source.name.toLowerCase().replace(/\.[^.]+$/,'').replace(/[^a-z0-9_]+/g,'_').slice(0,32)
+    if(!name.value && suggestion.length>=2)name.value=suggestion
+  }catch(e){
+    const reason=e instanceof Error?e.message:''
+    error.value=reason==='duration'?'Выберите GIF длительностью до 10 секунд.':
+      reason==='limit'?'Слишком большой файл или слишком много кадров. Выберите GIF попроще или картинку до 5 МБ.':
+      'Не удалось прочитать изображение. Выберите GIF, PNG, JPEG или WebP.'
+  }finally{busy.value=false}
 }
 async function add(){
   if(!image.value || busy.value || !/^[a-z0-9_]{2,32}$/.test(name.value))return
   busy.value=true
   try{
-    await window.mediaSpike.chat.addEmoji(name.value,image.value,props.server)
+    const animation=image.value.animation
+    let bytes:string|Uint8Array=image.value.png
+    if(animation){
+      const pixels=new Uint8Array(animation.frames.length*16384)
+      animation.frames.forEach((frame,i)=>pixels.set(frame.data,i*16384))
+      bytes=pixels
+    }
+    await window.mediaSpike.chat.addEmoji(name.value,bytes,props.server,animation?.delays)
     emit('added')
-    name.value=image.value=error.value=''
+    name.value=error.value=''
+    image.value=undefined
     editing.value=false
   }catch(e){
-    error.value=String(e).includes('409')?'Имя занято или достигнут лимит в 64 эмодзи.':String(e).includes('429')?'Слишком много загрузок. Попробуйте позже.':'Не удалось добавить эмодзи. Проверьте права и версию сервера.'
+    error.value=image.value?.animation && String(e).includes('400')?'Для анимации обновите сервер до версии 0.17.0.':String(e).includes('409')?'Имя занято или достигнут лимит в 64 эмодзи.':String(e).includes('429')?'Слишком много загрузок. Попробуйте позже.':'Не удалось добавить эмодзи. Проверьте права и версию сервера.'
   }finally{busy.value=false}
 }
 defineExpose({open,close:()=>panel.value?.hidePopover()})
 </script>
 <template>
-  <div ref="panel" class="emoji-panel" popover="auto" role="dialog" aria-label="Эмодзи">
+  <div ref="panel" class="emoji-panel" popover="auto" @toggle="!panel?.matches(':popover-open') && (editing=false)" role="dialog" aria-label="Эмодзи">
     <header><strong>{{editing?'Новый эмодзи':target?'Добавить реакцию':'Эмодзи'}}</strong>
-      <button v-if="admin" @click="editing=!editing">{{editing?'Назад':'+ Добавить'}}</button>
+      <button v-if="admin" :disabled="busy" @click="editing=!editing">{{editing?'Назад':'+ Добавить'}}</button>
     </header>
     <form v-if="editing" @submit.prevent="add">
-      <label class="upload"><img v-if="image" :src="'data:image/png;base64,'+image" alt="Превью">
-        {{image?'Заменить картинку':'Выбрать картинку'}}<input type="file" accept="image/png,image/webp,image/jpeg" :disabled="busy" @change="prepare">
+      <label class="upload"><canvas v-if="image?.animation" ref="preview" width="64" height="64" aria-label="Предпросмотр анимации"></canvas>
+        <img v-else-if="image" :src="'data:image/png;base64,'+image.png" alt="Превью">
+        {{image?'Заменить файл':'Выбрать файл эмодзи'}}<input type="file" accept="image/png,image/webp,image/jpeg,image/gif" :disabled="busy" @change="choose">
       </label>
+      <small>Анимированные GIF до 16 МБ и 10 секунд. PNG, JPEG и WebP до 5 МБ.</small>
       <label>Имя эмодзи<input v-model="name" class="text-input" placeholder="например, cat_jam" required pattern="[a-z0-9_]{2,32}" maxlength="32"></label>
       <small>2–32 символа · a–z, 0–9 и _</small>
       <button class="submit" :disabled="busy||!image||!/^[a-z0-9_]{2,32}$/.test(name)">Добавить на сервер</button>
@@ -88,8 +116,10 @@ header button {color:#96e6c6;background:none;font-size:12px}
 .grid button {display:grid;place-items:center;min-width:0;height:39px;background:none;border-radius:8px;font-size:23px;padding:0}
 .grid button:hover,.grid button:focus-visible {background:#3a404a}
 .grid img {width:27px;height:27px}
-form {padding:15px;display:grid;gap:10px}
-.upload {display:flex;align-items:center;justify-content:center;gap:12px;cursor:pointer;height:79px;border:1px dashed #646976;border-radius:9px}
+form {padding:12px;display:grid;gap:7px}
+form small {font-size:11px;color:#b9bfcc}
+form [role=alert] {color:#ffb19a}
+.upload {display:flex;align-items:center;justify-content:center;gap:12px;cursor:pointer;height:66px;border:1px dashed #646976;border-radius:9px}
 .upload img {width:52px}
 .upload input {width:1px;opacity:0}
 .upload:focus-within {outline:1px solid #9deaca}

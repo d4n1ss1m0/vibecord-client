@@ -312,3 +312,55 @@ test('gallery URL searches distinguish multiple links in one message', () => {
     text:'https://example.org/one https://example.org/two'})
   assert.equal(entries.filter(api.galleryFilter('/one','')).length,1)
 })
+
+test('desktop notifications show sender, conversation and a bounded plain preview',()=>{
+  const {notificationContent}=require('../electron/chat.cjs')
+  assert.deepEqual(notificationContent(true,{author:'Миша',room:'общий',text:'@я\nпривет!'}),
+    {title:'Миша · #общий',body:'Вас упомянули · @я привет!'})
+  const dm=notificationContent(false,{author:'Лена',room:'',text:'😀'.repeat(200)})
+  assert.equal(dm.title,'Лена · Личное сообщение')
+  assert.equal(dm.body,'😀'.repeat(179)+'…')
+  assert.deepEqual(notificationContent(false),{title:'VibeCord',body:'Новое сообщение в чате'})
+})
+
+test('notification previews fetch the exact incoming attachment and honor privacy and logout',async()=>{
+  const vue=require('vue'),state={}, notices=[],calls=[]
+  let latest='0',sync,resolveMessage
+  const chat={
+    subscribe(fn){sync=fn;return ()=>{}},onOpen:()=>()=>{},
+    channels:async()=>({channels:[{id:'general',name:'общий',kind:'text',latest,unread:Number(latest),mentions:0}]}),
+    messages:async(channel,ids)=>{
+      calls.push([channel,...ids])
+      if(latest==='3')return new Promise(resolve=>{resolveMessage=resolve})
+      return {messages:[{channel,id:latest,author:{id:'friend',nickname:'Саша'},text:'📎',file:{type:'image/png',name:'кот.png'},mentions:[]}]}
+    },
+    notify:async(...args)=>notices.push(args)
+  }
+  runInNewContext(ts.transpile(readFileSync(require.resolve('../src/channels.ts'),'utf8'),
+    {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),
+    {exports:state,require,window:{mediaSpike:{chat},addEventListener(){},removeEventListener(){}},
+      document:{hasFocus:()=>false},localStorage:{getItem:()=>null,setItem(){}},setInterval:()=>1,clearInterval(){}})
+  const account=vue.ref(null)
+  const chats=state.useChannels(account,vue.ref(false),()=>{},()=>false)
+  account.value={id:'me'}
+  await vue.nextTick()
+  await sync()
+  latest='1'
+  await sync()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(notices[0][2].author,'Саша')
+  assert.equal(notices[0][2].text,'Изображение · кот.png')
+  chats.notificationPreview.value=false
+  latest='2'
+  await sync()
+  assert.deepEqual(calls,[['general','1']])
+  assert.equal(notices[1][2],undefined)
+  chats.notificationPreview.value=true
+  latest='3'
+  await sync()
+  account.value=null
+  await vue.nextTick()
+  resolveMessage({messages:[]})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(notices.length,2)
+})

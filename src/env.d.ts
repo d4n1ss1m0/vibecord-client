@@ -30,14 +30,14 @@ interface Window {
       videoPreview(links:string[]):Promise<{service:string,title:string,author:string,image:string,href:string}|null>
       openLink(href:string):Promise<void>
       emojis(server?:string):Promise<import('./chat').Emojis>
-      addEmoji(name:string,image:string,server?:string):Promise<void>
+      addEmoji(name:string,image:string|Uint8Array,server?:string,delays?:number[]):Promise<void>
       react(channel:string,id:string,emoji:string,active:boolean):Promise<void>
       reactions(channel:string,ids:string[]):Promise<{reactions:import('./chat').Reaction[]}>
       direct(peer:string):Promise<{id:string}>
       channels():Promise<{announcement?:import('./developer').Notice,servers?:import('./chat').Community[],channels:import('./chat').Channel[]}>
       create(kind:'voice'|'text',name:string,server:string,category:string):Promise<import('./chat').Channel>
       read(channel:string,id:string):Promise<void>
-      notify(channel:string,mention:boolean):Promise<void>
+      notify(channel:string,mention:boolean,preview?:{author:string,room:string,text:string}):Promise<void>
       onOpen(cb:(id:string)=>void):()=>void
       onProgress(cb:(id:string,value:number)=>void):()=>void
       playFile(id:string,type:string):Promise<string>
@@ -62,6 +62,7 @@ interface Window {
     auth: {
       register(input: {invite_code: string, username: string, nickname: string, password: string}): Promise<{user: {id:string,username:string,nickname:string,role:'admin'|'member'}}>
       login(input: {username: string, password: string}): Promise<{user: {id:string,username:string,nickname:string,role:'admin'|'member'}, persistent:boolean}>
+      persist(): Promise<boolean>
       restore(): Promise<{id:string,username:string,nickname:string,role:'admin'|'member'} | null>
       logout(): Promise<void>
       invite(): Promise<{invite_code:string}>

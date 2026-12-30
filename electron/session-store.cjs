@@ -1,6 +1,16 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 
+// Chromium may select basic_text on standalone compositors. Choose the
+// Secret Service provider before Electron initializes, preserving user flags.
+function configureLinuxStorage(commandLine, env) {
+  const desktop = [env.XDG_CURRENT_DESKTOP, env.XDG_SESSION_DESKTOP, env.DESKTOP_SESSION]
+    .some(value => value?.split(':').some(name => /^hyprland$/i.test(name)))
+  if ((desktop || env.HYPRLAND_INSTANCE_SIGNATURE) && !commandLine.hasSwitch('password-store')) {
+    commandLine.appendSwitch('password-store', 'gnome-libsecret')
+  }
+}
+
 function createSessionStore(file, storage, platform = process.platform) {
   const pending = file + '.tmp'
   async function available() {
@@ -47,6 +57,13 @@ function createSessionStore(file, storage, platform = process.platform) {
       throw Error('storage_unavailable')
     }
   }
-  return {save, read, clear}
+  // Finish pending writes before logout or account changes can clear the file.
+  let pendingOperation = Promise.resolve()
+  const queued = operation => (...args) => {
+    const result = pendingOperation.then(() => operation(...args))
+    pendingOperation = result.catch(() => {})
+    return result
+  }
+  return {save:queued(save), read:queued(read), clear:queued(clear)}
 }
-module.exports = {createSessionStore}
+module.exports = {createSessionStore, configureLinuxStorage}

@@ -133,7 +133,7 @@ onBeforeUnmount(() => generation++)
 <template>
   <button class="members-toggle" aria-label="Медиагалерея" title="Медиагалерея" aria-haspopup="dialog" @click="open"><VoiceIcon name="gallery"/></button>
   <Teleport to="body">
-    <dialog ref="dialog" class="gallery" aria-label="Медиагалерея" @close="close" @click.self="dialog?.close()">
+    <dialog ref="dialog" class="gallery" aria-label="Медиагалерея" @close="close" closedby="any">
       <div class="gallery-body">
         <header>
           <strong>Медиагалерея</strong>

@@ -12,6 +12,7 @@ const attachmentPlayer = require('./attachment-player.cjs')
 protocol.registerSchemesAsPrivileged([{scheme:attachmentPlayer.scheme, privileges:{standard:true,secure:true,stream:true}}])
 const entry = path.resolve(__dirname, '../dist/index.html')
 const page = pathToFileURL(entry).href
+if (process.platform === 'linux') require('./session-store.cjs').configureLinuxStorage(app.commandLine, process.env)
 if (process.platform === 'linux' && process.env.WAYLAND_DISPLAY) {
   app.commandLine.appendSwitch('disable-vulkan')
   app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
@@ -92,7 +93,8 @@ else app.whenReady().then(async () => {
     width: 980, height: 760, backgroundColor: '#171c21',
     webPreferences: { additionalArguments: portal ? ['--vibecord-wayland'] : [], preload: path.join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
   })
-  const trayReady = require('./tray.cjs').setupTray(require('electron'),win,trayIcon)
+  const {setupTray, linuxTrayHost} = require('./tray.cjs')
+  const trayReady = setupTray(require('electron'), win, trayIcon, process.platform === 'linux' ? linuxTrayHost : undefined)
   if (background && !trayReady) win.show()
   const wc = win.webContents
   const trusted = frame => !win.isDestroyed() && frame && frame === wc.mainFrame && frame.url === page
@@ -207,6 +209,10 @@ else app.whenReady().then(async () => {
     startPresenceHeartbeat()
     const persistent = await sessionStore.save(sessionToken)
     return { user: data.user, persistent }
+  })
+  ipcMain.handle('auth:persist', async event => {
+    if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')
+    return sessionStore.save(sessionToken)
   })
   ipcMain.handle('auth:restore', async event => {
     if (!trusted(event.senderFrame)) return null

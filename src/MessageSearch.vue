@@ -56,7 +56,7 @@ function go(m:Message){
 <template>
   <button class="members-toggle" aria-label="Поиск сообщений" title="Поиск сообщений" aria-haspopup="dialog" @click="open"><VoiceIcon name="search"/></button>
   <Teleport to="body">
-    <dialog ref="dialog" aria-label="Поиск сообщений" @click.self="dialog?.close()" @close="clearResults">
+    <dialog ref="dialog" aria-label="Поиск сообщений" closedby="any" @close="clearResults">
       <div class="panel">
         <header><strong>Поиск сообщений</strong><span>{{channel.kind==='dm'?'@ '+channel.name:'На сервере'}}</span>
           <button aria-label="Закрыть поиск" @click="dialog?.close()">×</button>
