@@ -106,6 +106,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
   watch(user,(account,_,cleanup)=>{
     opening++
     directError.value=''
+    drafts.value.clear()
     drafts.value=new Map()
     selected.value='general'
     channels.value=defaults
@@ -138,7 +139,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
               : file?.type.startsWith('video/') ? 'Видео' : file?.type.startsWith('audio/') ? 'Аудио' : 'Файл'
             preview={author:message.author.nickname || message.author.username,
               room:c.kind==='dm' ? '' : c.name,
-              text:(file && message.text==='📎' ? '' : message.text.trim()) || (file ? attachment+' · '+file.name : '')}
+              text:(file && message.text==='📎' ? '' : message.text.trim()) || (message.extra_files?.length ? 'Вложений: '+(message.extra_files.length+1) : file ? attachment+' · '+file.name : '')}
             ping=message.mentions?.includes(accountId) ?? ping
           }
         } catch { /* Keep a generic notification if the message cannot be fetched. */ }

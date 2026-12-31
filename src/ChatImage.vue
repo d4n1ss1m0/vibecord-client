@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 
-const props = defineProps<{ src: string, alt: string }>()
+const props = defineProps<{ src: string, alt: string, lazy?:boolean }>()
 const emit = defineEmits<{ load:[event:Event], error:[], viewing:[active:boolean] }>()
 const thumbnail = ref<HTMLImageElement>()
 const dialog = ref<HTMLDialogElement>()
@@ -74,7 +74,7 @@ watch(visible,(active,_,cleanup)=>{
 </script>
 <template>
   <button type="button" class="image-thumb" aria-haspopup="dialog" :aria-label="'Открыть изображение · '+alt" @click="open">
-    <img ref="thumbnail" referrerpolicy="no-referrer" :src="src" :alt="alt" @load="emit('load',$event)" @error="emit('error')">
+    <img ref="thumbnail" :loading="lazy ? 'lazy' : 'eager'" referrerpolicy="no-referrer" :src="src" :alt="alt" @load="emit('load',$event)" @error="emit('error')">
   </button>
   <Teleport v-if="visible" to="body">
     <dialog ref="dialog" class="image-viewer" aria-label="Просмотр изображения" @close="close" @click.self="dialog?.close()"

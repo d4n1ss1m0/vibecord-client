@@ -1,4 +1,4 @@
-release=0.17.0
+release=0.18.0
 path=contracts/openapi.yaml
-sha256=9e30dbd3fac2565b9cee4c44c470af3145e8c185641788b7a509df369379fe11
-asyncapi_sha256=d7efb9d2e4b79723cdc34589918f0fccfbf636e41fa682eaa992badc33689858
+sha256=be69c4afa9ae722baa8b78d68cb034afadde0d42499d38d8269c0a69ebbc740c
+asyncapi_sha256=0811d32cb07bfd87bf3b9f7f9ae67d1557cb68c2fd81210af975eac2c697f2f5

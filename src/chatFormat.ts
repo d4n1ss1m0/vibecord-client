@@ -103,11 +103,10 @@ export function galleryEntries(message:Message): GalleryItem[] {
   const caption = spans.filter(span => !span.href).map(span => span.text).join(' ')
   const meta = { author, date:message.created_at, day:galleryDay(message.created_at) }
   const search = (value:string) => [author, '@'+message.author.username, caption, value].join(' ').toLowerCase()
-  const file = message.file
-  if (file) {
+  for (const file of message.file ? [message.file,...(message.extra_files ?? [])] : []) {
     const mime = file.type.split(';')[0].trim().toLowerCase()
     const kind = mime === 'image/gif' ? 'gif' : mime.startsWith('image/') ? 'pictures' : 'files'
-    items.push({...meta, key:message.id, kind, file, search:search(file.name)})
+    items.push({...meta, key:message.id+":"+file.id, kind, file, search:search(file.name)})
   }
   const links = new Map<string,string>()
   for (const {href,text} of spans) if (href) links.set(href, (links.get(href) || '')+' '+text)

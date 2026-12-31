@@ -2,7 +2,7 @@ import { provide, shallowReactive, watch, type InjectionKey, type Ref } from 'vu
 
 export type Profile = {id:string, nickname:string, signature:string, version:number, avatar?:string, banner?:string}
 export type ProfileEdit = Omit<Profile,'id'>
-export type Presence = {status?:keyof typeof import('./status').statusLabels,mode?:import('./status').Mode,id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,sharing:boolean,watching:string[],microphone_muted?:boolean,deafened?:boolean,profile_version?:number,signature?:string}
+export type Presence = {status?:keyof typeof import('./status').statusLabels,mode?:import('./status').Mode,id:string,username:string,nickname:string,role:'admin'|'member',online:boolean,room:string,call_elapsed_ms?:number,sharing:boolean,watching:string[],microphone_muted?:boolean,deafened?:boolean,profile_version?:number,signature?:string}
 export const profilesKey: InjectionKey<Map<string,Profile>> = Symbol('profiles')
 export const jpeg = (value:string) => 'data:image/jpeg;base64,' + value
 

@@ -45,7 +45,7 @@ if (location.protocol === 'file:') contextBridge.exposeInMainWorld('mediaSpike',
     file: (id,save)=>ipcRenderer.invoke('chat:file',id,save),
     favorites: (owner,action,value,bytes)=>ipcRenderer.invoke('chat:favorites',owner,action,value,bytes),
     reuseGif: (channel,id,source,reply)=>ipcRenderer.invoke('chat:reuse-gif',channel,id,source,reply),
-    upload: (channel,id,text,name,bytes,reply)=>ipcRenderer.invoke('chat:upload',channel,id,text,name,bytes,reply),
+    upload: (channel,id,text,files,reply)=>ipcRenderer.invoke('chat:upload',channel,id,text,files,reply),
     edit: (channel,id,text)=>ipcRenderer.invoke('chat:edit',channel,id,text),
     remove: (channel,id)=>ipcRenderer.invoke('chat:delete',channel,id),
     messages: (channel,ids)=>ipcRenderer.invoke('chat:messages-list',channel,ids),
@@ -77,6 +77,7 @@ if (location.protocol === 'file:') contextBridge.exposeInMainWorld('mediaSpike',
     save: data=>ipcRenderer.invoke('profile:save',data)
   },
   presence: {
+    move: (user, from, to) => ipcRenderer.invoke('presence:move',user,from,to),
     status: mode=>ipcRenderer.invoke('presence:status',mode),
     heartbeat: input => ipcRenderer.invoke('presence:heartbeat', input),
     list: () => ipcRenderer.invoke('presence:list')

@@ -63,6 +63,8 @@ async function open(href:string) {
 </template>
 
 <style scoped>
+.message-text .gif-star { opacity:0; transition:opacity .12s }
+.message-text a:hover + .gif-star,.message-text .gif-star:is(:hover,:focus-visible) { opacity:1 }
 .video-card { display:grid; gap:6px; width:min(100%,400px); margin:7px 0 3px; text-decoration:none; color:#f3f4f8 }
 .video-byline { display:flex; gap:9px; align-items:center; font-size:12px; color:#abb0bd }
 .video-byline b { color:var(--accent) }

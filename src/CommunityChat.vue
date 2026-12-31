@@ -9,6 +9,7 @@ import AvatarFace from './AvatarFace.vue'
 import ChatText from './ChatText.vue'
 import { continued } from './chatFormat'
 import ChatFile from './ChatFile.vue'
+import DraftAttachment from './DraftAttachment.vue'
 import VoiceIcon from './VoiceIcon.vue'
 
 const props = defineProps<{ canManage:boolean, user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,Draft> }>()
@@ -29,22 +30,40 @@ const input = ref<HTMLTextAreaElement>()
 const channel=props.channel.id
 // The request can outlive this view when switching channels.
 const drafts=props.drafts
-const composer:Draft=drafts.get(channel) ?? shallowReactive({text:'',sending:false,error:''})
+const composer:Draft=drafts.get(channel) ?? shallowReactive({text:'',files:[],progress:0,sending:false,error:''})
 drafts.set(channel,composer)
 const draft=toRef(composer,'text')
-const file=toRef(composer,'file')
+const files=toRef(composer,'files')
 const picker=ref<HTMLInputElement>()
-const progress=ref(0)
-function attach(item?:File){
-  if(!item||sending.value)return
+const progress=toRef(composer,'progress')
+const tray=ref<HTMLElement>()
+function attach(items?:FileList|null){
+  if(!items?.length || sending.value)return
+  const valid=Array.from(items).filter(file=>file.size>0 && file.size<=100*1024*1024)
+  const size=files.value.reduce((sum,item)=>sum+item.file.size,0)+valid.reduce((sum,file)=>sum+file.size,0)
+  if (files.value.length+valid.length>10 || size>100*1024*1024) {
+    sendError.value='В одном сообщении можно отправить до 10 файлов общим размером до 100 МБ.'
+    return
+  }
+  if (!valid.length) {sendError.value='Выберите непустые файлы до 100 МБ.';return}
+  sendError.value=valid.length===items.length ? '' : 'Пропущены пустые файлы или файлы больше 100 МБ.'
+  files.value=[...files.value,...valid.map(file=>({key:crypto.randomUUID(),file}))]
+  input.value?.focus()
+  void nextTick(()=>{
+    if(tray.value)tray.value.scrollLeft=tray.value.scrollWidth
+    followImage()
+  })
+}
+function removeAttachment(key:string){
+  if(sending.value)return
+  if(composer.pending?.files)composer.pending=undefined
+  files.value=files.value.filter(entry=>entry.key!==key)
   sendError.value=''
-  if(!item.size||item.size>100*1024*1024){sendError.value='Выберите непустой файл до 100 МБ.';return}
-  file.value=item
   input.value?.focus()
 }
 function paste(e:ClipboardEvent){
-  const first=e.clipboardData?.files[0]
-  if(first){e.preventDefault();attach(first)}
+  const items=e.clipboardData?.files
+  if(items?.length){e.preventDefault();attach(items)}
 }
 function followImage(){
   if(atBottom.value&&props.visible&&list.value)list.value.scrollTop=list.value.scrollHeight
@@ -163,7 +182,7 @@ async function saveChange(m:Message, remove=false) {
     let changed:Message
     if (remove) {
       await window.mediaSpike.chat.remove(channel,m.id)
-      changed={...m,deleted:true,text:'Сообщение удалено',mentions:[],file:undefined,reply:undefined,edited_at:undefined}
+      changed={...m,deleted:true,text:'Сообщение удалено',mentions:[],file:undefined,extra_files:undefined,reply:undefined,edited_at:undefined}
       confirmDelete.value?.close()
     } else changed=await window.mediaSpike.chat.edit(channel,m.id,text)
     if (disposed) return
@@ -365,7 +384,7 @@ function confirmSend(pending:NonNullable<Draft['pending']>) {
   if(composer.pending?.id!==pending.id)return
   if(reply.value?.id===pending.reply)reply.value=undefined
   if(!pending.gifKey){
-    if(file.value===pending.file)file.value=undefined
+    if(pending.files && pending.files===files.value)files.value=[]
     if(draft.value.trim()===pending.text)draft.value=''
   }
   composer.pending=undefined
@@ -378,16 +397,16 @@ function confirmFromHistory(batch:Message[]) {
 }
 async function send(gif?:Gif) {
   const text = gif ? gif.href ?? '' : draft.value.trim()
-  const item=gif ? undefined : file.value
-  if ((!text && !item && !gif?.blob && !gif?.source) || sending.value || [...text].length > 2000) return
+  const batch = !gif && files.value.length ? files.value : undefined
+  if ((!text && !batch && !gif?.blob && !gif?.source) || sending.value || [...text].length > 2000) return
   let pending=composer.pending
-  if (pending?.text !== text || pending.file!==item || pending.gifKey!==gif?.key || pending.reply!==reply.value?.id)
-    pending = { id:crypto.randomUUID(), text, file:item,gifKey:gif?.key,reply:reply.value?.id }
+  if (pending?.text !== text || pending.files!==batch || pending.gifKey!==gif?.key || pending.reply!==reply.value?.id)
+    pending = { id:crypto.randomUUID(), text, files:batch,gifKey:gif?.key,reply:reply.value?.id }
   composer.pending=pending
   progress.value=0
   typing.stop()
-  sending.value = true
-  sendError.value = ''
+  sending.value=true
+  sendError.value=''
   try {
     const {id,reply:parent}=pending
     const api=window.mediaSpike.chat
@@ -400,11 +419,15 @@ async function send(gif?:Gif) {
       }
     }
     if(!m){
-      const data=gif?.blob??item
-      if(data){
-        const bytes=new Uint8Array(await data.arrayBuffer())
-        if(disposed)return
-        m=await api.upload(channel,id,text,gif?.name??item!.name,bytes,parent)
+      const parts=gif?.blob ? [{name:gif.name,data:gif.blob}] : batch?.map(({file})=>({name:file.name,data:file}))
+      if(parts){
+        const uploads=[]
+        for(const {name,data} of parts){
+          const bytes=new Uint8Array(await data.arrayBuffer())
+          if(!drafts.has(channel))return
+          uploads.push({name,bytes})
+        }
+        m=await api.upload(channel,id,text,uploads,parent)
       }else m=await api.send(id,text,channel,parent)
     }
     confirmSend(pending)
@@ -416,8 +439,10 @@ async function send(gif?:Gif) {
     await nextTick()
     bottom()
     void refresh()
-  } catch(e) { sendError.value = errorText(e) }
-  finally { sending.value=false }
+  } catch(e) {
+    sendError.value = batch && batch.length>1 && String(e).includes('HTTP 400')
+      ? 'Не удалось отправить подборку. Проверьте имена файлов и версию сервера.' : errorText(e)
+  } finally { sending.value=false }
 }
 // A remounted channel may have received the message before the POST timed out.
 watch(sending,active=>{
@@ -476,7 +501,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   clearTimeout(flash)
-  if(!sending.value && !composer.pending && !draft.value && !file.value && !reply.value)
+  if(!sending.value && !composer.pending && !draft.value && !files.value.length && !reply.value)
     drafts.delete(channel)
   disposed = true
   clearInterval(timer)
@@ -485,7 +510,7 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <section v-show="visible" class="chat" :aria-label="props.channel.name" @dragover.prevent @drop.prevent="attach($event.dataTransfer?.files[0])">
+  <section v-show="visible" class="chat" :aria-label="props.channel.name" @dragover.prevent @drop.prevent="attach($event.dataTransfer?.files)">
     <dialog ref="confirmDelete" class="delete-dialog" aria-labelledby="delete-title" @cancel="saving && $event.preventDefault()" @close="deleting=undefined">
       <h3 id="delete-title">Удалить сообщение?</h3>
       <p>Оно исчезнет из чата у всех участников. Отменить удаление нельзя.</p>
@@ -531,7 +556,10 @@ onBeforeUnmount(() => {
             </form>
             <ChatText v-else-if="!m.file || m.text!=='📎'" :text="m.text" :custom="catalog.custom" :member-ids="memberIDs" @profile="showMention" @resize="followImage"/>
             <small v-if="m.edited_at && !m.deleted && editing!==m.id" class="edited-label" :title="new Date(m.edited_at).toLocaleString('ru-RU')">изменено</small>
-            <ChatFile v-if="!m.deleted && m.file" :file="m.file" :hidden-player="!visible" @resize="followImage"/>
+            <div v-if="!m.deleted && m.file && m.extra_files?.length" class="message-album">
+              <ChatFile v-for="part in [m.file,...m.extra_files]" :key="part.id" :file="part" gallery :hidden-player="!visible" @resize="followImage"/>
+            </div>
+            <ChatFile v-else-if="!m.deleted && m.file" :file="m.file" :hidden-player="!visible" @resize="followImage"/>
             <div v-if="!m.deleted && reactions[m.id]?.length" class="reaction-list">
               <button v-for="r in reactions[m.id]" :key="r.emoji" :aria-pressed="r.users.includes(user.id)" :disabled="changing"
                 :title="r.users.map(id=>members.find(p=>p.id===id)?.nickname ?? 'Участник').join(', ')" @click="react(m.id,r.emoji)">
@@ -546,10 +574,11 @@ onBeforeUnmount(() => {
     </div>
     <button v-if="!atBottom" class="chat-bottom" @click="bottom">К последним ↓</button>
     </div>
-    <div v-if="file" class="upload-row"><span>{{ file.name }}</span>
-      <progress v-if="sending" max="100" :value="progress"></progress>
-      <button v-else title="Убрать файл" @click="file=undefined">×</button>
+    <div v-if="files.length" ref="tray" class="draft-files" role="group" aria-label="Вложения перед отправкой">
+      <DraftAttachment v-for="entry in files" :key="entry.key" :file="entry.file" :sending="sending"
+        @remove="removeAttachment(entry.key)"/>
     </div>
+    <progress v-if="sending && composer.pending?.files" class="album-progress" aria-label="Загрузка вложений" :value="progress" max="100"/>
     <EmojiPicker ref="emojiPanel" :catalog="catalog" :server="props.channel.server_id" :admin="canManage && props.channel.kind!=='dm' && props.channel.emoji_count!==undefined" @pick="pickEmoji" @added="syncEmoji(); emit('changed')"/>
     <div v-if="interactionError" role="alert" class="chat-alert">{{interactionError}} <button @click="interactionError=''">Закрыть</button></div>
     <div v-if="reply" class="reply-bar">
@@ -557,17 +586,17 @@ onBeforeUnmount(() => {
       <button title="Отменить ответ" :disabled="sending" @click="reply=undefined">×</button>
     </div>
     <div class="composer">
-      <input ref="picker" hidden type="file" @change="attach(picker?.files?.[0]); if(picker) picker.value=''">
+      <input ref="picker" hidden type="file" multiple @change="attach(picker?.files); if(picker) picker.value=''">
       <button class="attach-button" title="Прикрепить файл" :disabled="sending" @click="picker?.click()">+</button>
       <div v-if="matches.length" class="mentions">
         <button v-for="(person,i) in matches" :key="person.id" :class="{chosen:i===choice}" @mousedown.prevent @click="mention(person)">
           <strong>{{ person.nickname }}</strong> @{{ person.username }}
         </button>
       </div>
-      <textarea ref="input" v-model="draft" rows="2" :placeholder="(props.channel.kind==='dm'?'Написать лично · ':'Написать в #')+props.channel.name" @paste="paste" aria-label="Сообщение" @input="updateCaret(); typing.input(($event.target as HTMLTextAreaElement).value)" @blur="typing.stop" @click="updateCaret" @keyup.left="updateCaret" @keyup.right="updateCaret" @keydown="keydown"/>
+      <textarea ref="input" v-model="draft" rows="1" :placeholder="(props.channel.kind==='dm'?'Написать лично · ':'Написать в #')+props.channel.name" @paste="paste" aria-label="Сообщение" @input="updateCaret(); typing.input(($event.target as HTMLTextAreaElement).value)" @blur="typing.stop" @click="updateCaret" @keyup.left="updateCaret" @keyup.right="updateCaret" @keydown="keydown"/>
       <GifPicker v-if="visible" :disabled="sending" @pick="send($event)"/>
       <button class="emoji-trigger" title="Эмодзи" aria-label="Эмодзи" @click="emojiPanel?.open($event)"><VoiceIcon name="smile"/></button>
-      <button class="chat-send" :disabled="sending || (!draft.trim() && !file) || [...draft.trim()].length>2000" title="Отправить (Enter)" @click="send()"><VoiceIcon name="send"/></button>
+      <button class="chat-send" :disabled="sending || (!draft.trim() && !files.length) || [...draft.trim()].length>2000" title="Отправить (Enter)" @click="send()"><VoiceIcon name="send"/></button>
     </div>
     <div v-if="props.channel.message_version!==undefined" class="typing-status" role="status">
       <template v-if="typing.label.value"><i/><i/><i/><span>{{ typing.label.value }}</span></template>

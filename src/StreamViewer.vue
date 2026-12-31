@@ -86,6 +86,7 @@ onBeforeUnmount(() => closePip?.())
 function syncFullscreen() {
   fullscreen.value = document.fullscreenElement === root.value
   hideControls()
+  if (fullscreen.value) revealControls()
 }
 async function toggleFullscreen() {
   error.value = ''

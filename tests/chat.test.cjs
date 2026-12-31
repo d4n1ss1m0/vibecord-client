@@ -55,13 +55,13 @@ test('attachments use authenticated multipart and reject forged file paths',asyn
     assert.equal(req.url,'https://example.invalid/api/v1/chat/files?channel=ch_abc')
     const form=await req.formData()
     assert.deepEqual(JSON.parse(form.get('message')),{client_id:id,text:''})
-    assert.equal(form.get('file').name,'файл.gif')
+    assert.deepEqual(form.getAll('file').map(f=>f.name),['файл.gif','two.png'])
     assert.equal(await form.get('file').text(),'GIF89a')
     return Response.json({id:'42'})
   })
   await assert.rejects(handlers['chat:file'](event,'../secret',null),/invalid_file/)
-  await assert.rejects(handlers['chat:upload']({},'general',id,'','file.gif',bytes),/unauthorized/)
-  assert.deepEqual(await handlers['chat:upload'](event,'ch_abc',id,'','файл.gif',bytes),{id:'42'})
+  await assert.rejects(handlers['chat:upload']({},'general',id,'',[{name:'file.gif',bytes}]),/unauthorized/)
+  assert.deepEqual(await handlers['chat:upload'](event,'ch_abc',id,'',[{name:'файл.gif',bytes},{name:'two.png',bytes}]),{id:'42'})
   assert.deepEqual(await handlers['chat:file'](event,'a'.repeat(32),null),bytes)
 })
 test('adjacent posts share one heading within five minutes on the same local day',()=>{
@@ -363,4 +363,11 @@ test('notification previews fetch the exact incoming attachment and honor privac
   resolveMessage({messages:[]})
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(notices.length,2)
+})
+
+test('gallery splits one album into independently addressable media',()=>{
+  const entries=api.galleryEntries({id:'55',text:'weekend',author:{nickname:'A'},
+    file:{id:'a',type:'image/png',name:'a.png'},extra_files:[{id:'b',type:'image/gif',name:'b.gif'}]})
+  assert.deepEqual(Array.from(entries,e=>e.kind),['pictures','gif'])
+  assert.notEqual(entries[0].key,entries[1].key)
 })

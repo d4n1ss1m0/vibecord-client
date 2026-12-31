@@ -92,9 +92,9 @@ onBeforeUnmount(()=>{observer?.disconnect();clear();stop?.()})
 </template>
 <style scoped>
 .chat-image { position:relative; width:fit-content; min-width:1px; max-width:min(100%,400px); margin-top:5px }
-.chat-image .gif-star { position:absolute; top:6px; right:40px; opacity:0 }
+.chat-image .gif-star { position:absolute; top:6px; right:40px; opacity:0; transition:opacity .12s }
 .chat-image:has(.gif-star) { min-width:76px }
-.chat-image:hover .gif-star,.gif-star:focus-visible,.gif-star[aria-pressed=true] { opacity:1 }
+.chat-image:hover .gif-star,.chat-image .gif-star:focus-visible { opacity:1 }
 .chat-image .save-image { position:absolute; top:6px; right:6px; display:grid; place-items:center; min-width:30px; height:30px; background:#101217cc; color:white; border-radius:8px; opacity:0; transition:opacity .12s; font-size:12px }
 .chat-image:hover .save-image,.save-image:focus-visible,.save-image:disabled { opacity:1 }
 .chat-image small { display:block; color:#ffb48c }
