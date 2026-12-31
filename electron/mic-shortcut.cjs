@@ -1,8 +1,9 @@
-// Only accept the narrow set of accelerators produced by the settings recorder.
+// Accept only canonical physical keys emitted by the recorder.
 function validShortcut(key) {
-  return typeof key === 'string' && key.length <= 24 &&
-    (/^(?:nummult|Insert|F[1-9]|F1[0-2])$/.test(key) || /^(?:Control\+(?:Alt\+)?|Alt\+)(?:Shift\+)?(?:[A-Z0-9]|F[1-9]|F1[0-2]|Insert|nummult)$/.test(key)) &&
-    !['Alt+F4','Control+W','Control+Q','Control+R','Control+Shift+R','Control+Shift+I'].includes(key)
+  if (typeof key !== 'string' || key.length > 48 || /[\r\n]/.test(key)) return false
+  const bare = key.replace(/^(?:Control\+)?(?:Alt\+)?(?:Shift\+)?(?:Super\+)?/, '')
+  return /^(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4])|num(?:[0-9]|mult|sub|add|div|dec)|Insert|Delete|Home|End|PageUp|PageDown|Backspace|Tab|Space|Enter|Escape|PrintScreen|Up|Down|Left|Right|Media(?:PlayPause|Stop|NextTrack|PreviousTrack)|Volume(?:Mute|Up|Down))$/.test(bare) ||
+    (bare.length === 1 && "-=,./\\[]`';".includes(bare))
 }
 
 function micShortcut(registry, toggle) {

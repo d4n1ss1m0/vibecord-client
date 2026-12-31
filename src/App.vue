@@ -21,7 +21,7 @@ import Playback from './Playback.vue'
 import StreamViewer from './StreamViewer.vue'
 import { streamLayout } from './stream-layout'
 import { monitorSpeakers } from './speaking'
-import { useVoiceShortcuts } from './mic-shortcut'
+import { keyLabel, useVoiceShortcuts } from './mic-shortcut'
 import VoiceButtons from './VoiceButtons.vue'
 import { cueLabels, playCue, silenceCue, type Cue } from './voice-feedback'
 import VoiceIcon from './VoiceIcon.vue'
@@ -126,7 +126,7 @@ async function jumpToResult(channel:string,id:string){
 }
 const serverRail=ref<InstanceType<typeof ServerRail>>()
 const hiddenNotice=ref(-1)
-const { mainMenu,showMainMenu,announcement,servers,currentServer,serverChanged,selectServer,canManage,allVoice,category,mutedServers,muteServer,unreadServers,directChannels,directError,openDirect,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
+const { mainMenu,showMainMenu,announcement,servers,currentServer,serverChanged,selectServer,canManage,allVoice,category,mutedServers,muteServer,unreadServers,directChannels,directError,openDirect,textChannels,availableScreens,activeChat,openChannel,notifications,notificationPreview,channelError,drafts,
   createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels } =
   useChannels(authUser,chatOpen,()=>{if(!deaf.value)cue('message_notification')},()=>myPresence.value?.mode==='dnd')
 const directUnread=computed(()=>directChannels.value.reduce((sum,c)=>sum+c.unread,0))
@@ -555,6 +555,7 @@ async function login() {
   password.value = ''
   startPresence()
   retrySession.value = false
+  saveFailed.value = false
   sessionWarning.value = !result.persistent
 }
 async function register() {
@@ -769,7 +770,30 @@ function viewerHint(viewers: Presence[]) {
   return presenceListError.value ? 'Список зрителей недоступен' :
     'Смотрят: ' + (viewers.map(person => person.nickname).join(', ') || 'пока никто')
 }
+const savingSession = ref(false)
+const saveFailed = ref(false)
+async function persistSession() {
+  const user = authUser.value
+  if (!user || savingSession.value) return
+  savingSession.value = true
+  try {
+    const saved = await window.mediaSpike.auth.persist().catch(() => false)
+    if (user === authUser.value) {
+      sessionWarning.value = !saved
+      saveFailed.value = !saved
+    }
+  } finally { savingSession.value = false }
+}
+
+let retryTimer: number | undefined
+let retryCount = 0
+function retryUntouchedSession() {
+  if (!retrySession.value || busy.value || authUser.value || authMode.value !== 'login' ||
+      username.value || password.value || document.activeElement?.tagName === 'INPUT') return
+  void restoreSession()
+}
 async function restoreSession() {
+  window.clearTimeout(retryTimer)
   authReady.value = false
   retrySession.value = false
   notice.value = error.value = ''
@@ -779,12 +803,26 @@ async function restoreSession() {
       password.value = ''
       startPresence()
     }
-  } catch {
+  } catch (reason) {
     retrySession.value = true
-    notice.value = 'Не удалось восстановить сессию. Проверьте соединение и разблокируйте системное хранилище ключей.'
+    const locked = String(reason).includes('storage_unavailable')
+    notice.value = locked
+      ? 'Не удалось прочитать сессию. Разблокируйте системное хранилище ключей и повторите вход.'
+      : 'Не удалось проверить сессию. Проверьте подключение к серверу.'
+    // A desktop login can precede both network access and keyring unlock.
+    if (retryCount < (locked ? 1 : 3)) {
+      retryTimer = window.setTimeout(retryUntouchedSession, [5000, 15000, 30000][retryCount++])
+    }
   } finally { authReady.value = true }
 }
-onMounted(restoreSession)
+onMounted(() => {
+  window.addEventListener('online', retryUntouchedSession)
+  void restoreSession()
+})
+onBeforeUnmount(() => {
+  window.clearTimeout(retryTimer)
+  window.removeEventListener('online', retryUntouchedSession)
+})
 
 onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); void r.disconnect() } })
 </script>
@@ -915,7 +953,12 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <strong>VibeCord</strong><span>{{ announcement.body }}</span>
       <button aria-label="Скрыть объявление" @click="hiddenNotice=announcement.version">×</button>
     </div>
-    <div v-if="sessionWarning" class="session-warning" role="status">Не удалось сохранить сессию в системном хранилище. После выхода из приложения понадобится пароль.<button aria-label="Скрыть предупреждение" @click="sessionWarning=false">×</button></div>
+    <div v-if="sessionWarning" class="session-warning" role="status">
+      <span v-if="linux">{{ saveFailed ? 'Не удалось сохранить вход.' : 'Сессия действует до закрытия приложения.' }} Проверьте, что хранилище ключей запущено и разблокировано. В Hyprland нужен Secret Service, например GNOME Keyring.</span>
+      <span v-else>{{ saveFailed ? 'Сохранить сессию пока не удалось. Проверьте доступ к системному хранилищу ключей.' : 'Сессия действует до закрытия приложения. Разблокируйте системное хранилище ключей для сохранения входа.' }}</span>
+      <button class="retry-save" :disabled="savingSession" @click="persistSession">{{ savingSession ? 'Сохраняем…' : 'Сохранить сессию' }}</button>
+      <button aria-label="Скрыть предупреждение" @click="sessionWarning=false">×</button>
+    </div>
     <template v-for="person in people" :key="person.id">
       <Playback v-for="track in person.tracks.filter(t => t.source === Track.Source.Microphone)" :key="track.sid" :track="track" :deaf="deaf"/>
     </template>
@@ -972,7 +1015,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     :room-name="allVoice.find(c => c.id === profileMember?.room)?.name ?? profileMember.room"
     :can-mention="(!mainMenu || chatOpen) && chatMembers.some(p=>p.id===profileMember?.id)" :self="profileMember.id === authUser.id" :speaking="memberSpeaking(profileMember)" :audio="preference(profileVoiceId)"
     @change="changeVoice(profileVoiceId, $event)" @close="profile=undefined" @direct="directProfile" @mention="mentionProfile" @edit="editProfile"/>
-  <dialog ref="createDialog" class="create-channel" @click.self="!creating && createDialog?.close()">
+  <dialog ref="createDialog" class="create-channel" closedby="any" @cancel="creating && $event.preventDefault()">
     <form @submit.prevent="createChannel">
       <h2>{{ kind==='text'?'Новый текстовый канал':'Новый голосовой канал' }}</h2>
       <label class="field-label">Название<input v-model="channelName" class="text-input" maxlength="48" autofocus required :placeholder="kind==='text'?'например, мемы':'например, Музыка'"></label>
@@ -983,7 +1026,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     </form>
   </dialog>
   <div v-if="inviteOpen" class="modal-backdrop" @click.self="inviteOpen = false"><div class="invite-modal"><button class="modal-close" @click="inviteOpen = false">×</button><div class="brand-mark">V</div><h2>Приглашение</h2><p>Передай этот одноразовый код одному другу. Он понадобится только при создании аккаунта.</p><textarea class="text-input invite-code" readonly :value="inviteCode"></textarea><button class="primary-button" @click="inviteOpen = false">Готово</button></div></div>
-  <dialog ref="settingsDialog" class="preferences" aria-label="Настройки" @cancel.prevent="closeSettings" @click.self="closeSettings">
+  <dialog ref="settingsDialog" class="preferences" aria-label="Настройки" @cancel.prevent="closeSettings" closedby="any">
     <div class="preferences-body">
       <nav aria-label="Разделы настроек">
         <h2>Настройки</h2>
@@ -1031,13 +1074,13 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       </section>
       <section v-else-if="settingsPage === 'shortcuts'">
         <h2>Горячие клавиши</h2>
-        <p>Нажмите на сочетание и задайте клавишу, например Num *, F8 или Alt + 2. Esc отменяет запись.</p>
+        <p>Нажмите на назначение и выберите одну клавишу или сочетание. Например, Num −, M или Alt + 2. Esc отменяет запись.</p>
         <div v-for="item in voiceBindings" :key="item.action" class="voice-binding">
           <div class="binding"><span><VoiceIcon :name="item.action"/>{{ item.action==='mic' ? 'Микрофон' : 'Наушники' }}</span>
             <button class="recorder" :aria-label="item.action==='mic' ? 'Назначить клавишу микрофона' : 'Назначить клавишу наушников'"
               :aria-pressed="item.recording" @click="item.recording ? item.finish() : (cancelRecording(), item.recording = true)">
               <template v-if="item.recording">Нажмите клавишу…</template>
-              <template v-else-if="item.key"><kbd v-for="part in item.key.split('+')" :key="part">{{ part === 'Control' ? 'Ctrl' : part === 'nummult' ? 'Num *' : part }}</kbd></template>
+              <template v-else-if="item.key"><kbd v-for="part in item.key.split('+')" :key="part">{{ keyLabel(part) }}</kbd></template>
               <template v-else>Назначить</template>
             </button>
           </div>
@@ -1046,19 +1089,22 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
             {{ item.detected }} · {{ !joined ? 'Войдите в голосовую комнату' : busy ? 'Подождите…' : item.action==='headphones' ? (deaf ? 'Наушники выключены' : 'Наушники включены') : deaf ? 'Сначала включите наушники' : mic ? 'Микрофон включён' : 'Микрофон выключен' }}
           </p>
           <div class="binding-actions">
+            <button v-if="item.recording" @click="item.finish('Escape')">Назначить Esc</button>
             <button @click="cancelRecording(); item.finish(item.initial)">По умолчанию</button>
             <button :disabled="!item.key" @click="cancelRecording(); item.finish('')">Убрать сочетание</button>
           </div>
           <label class="prefs-toggle"><span>Работать в фоне</span>
-            <input :checked="item.backgroundChecked" @change="item.setBackground(($event.target as HTMLInputElement).checked)" type="checkbox" role="switch">
+            <input :checked="item.background" @change="item.setBackground(($event.target as HTMLInputElement).checked)" type="checkbox" role="switch">
           </label>
-          <p v-if="!item.hint" role="status">{{ !item.key ? 'Клавиша не назначена.' : !item.globalAllowed ? 'Буквы и цифры работают только в окне вне полей ввода.' : !item.background ? 'Работает в окне VibeCord во время звонка.' : !joined ? 'Проверим сочетание при входе в комнату.' : item.recording ? 'На время записи переключение отключено.' : item.registered ? 'Сочетание зарегистрировано в системе.' : 'Сочетание занято или недоступно. Оно работает только в окне VibeCord.' }}</p>
+          <p v-if="item.key && item.background && !item.key.includes('+')">Во время звонка система может перехватывать эту клавишу в других приложениях, в том числе при наборе текста.</p>
+          <p v-if="!item.hint" role="status">{{ !item.key ? 'Клавиша не назначена.' : !item.background ? 'Работает в окне VibeCord во время звонка.' : !joined ? 'Проверим сочетание при входе в комнату.' : item.recording ? 'На время записи переключение отключено.' : item.paused ? 'На время ввода текста клавиша приостановлена.' : item.registered ? 'Сочетание зарегистрировано в системе.' : 'Сочетание занято или недоступно. Оно работает только в окне VibeCord.' }}</p>
         </div>
       </section>
       <section v-else>
         <h2>Уведомления</h2>
         <h3>Звуки интерфейса</h3>
-        <label class="prefs-toggle"><span>Сообщения<small>Звук в других каналах и системные уведомления в фоне без текста сообщения</small></span><input v-model="notifications" type="checkbox" role="switch"></label>
+        <label class="prefs-toggle"><span>Сообщения<small>Звук в других каналах и системные уведомления в фоне</small></span><input v-model="notifications" type="checkbox" role="switch"></label>
+        <label class="prefs-toggle"><span>Показывать автора и текст<small>Имя и начало сообщения могут быть видны на экране блокировки</small></span><input v-model="notificationPreview" :disabled="!notifications" type="checkbox" role="switch"></label>
         <label class="prefs-toggle"><span>Сигналы звонка<small>Микрофон, наушники, участники, трансляции и упоминания</small></span><input v-model="soundsEnabled" type="checkbox" role="switch"></label>
         <div class="cue-list">
           <button v-for="(label, name) in cueLabels" :key="name" class="prefs-test" :disabled="!outputVolume" @click="playCue(name, selectedOutput, outputVolume)">

@@ -23,7 +23,7 @@ test('server IPC authenticates the frame, validates path components and separate
   handlers['servers:invite'](event,sid)
   await handlers['chat:create'](event,'text','советы',sid,'Игры')
   handlers['chat:emojis'](event,sid)
-  assert.deepEqual(calls.map(c=>c[0]),['servers','servers/join','servers/'+sid+'/members/'+peer,'servers/'+sid+'/invites','channels?server='+sid,'emojis?server='+sid].map(path=>'/api/v1/chat/'+path))
+  assert.deepEqual(calls.map(c=>c[0]),['servers','servers/join','servers/'+sid+'/members/'+peer,'servers/'+sid+'/invites','channels?server='+sid,'emojis?server='+sid+'&animated=1'].map(path=>'/api/v1/chat/'+path))
   assert.equal(calls[0][1].name,'Ночь')
   assert.deepEqual(calls[2].slice(1),[{admin:true},'session','PUT'])
   assert.equal(calls[4][1].category,'Игры')

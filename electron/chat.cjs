@@ -1,5 +1,16 @@
 // Tickets and bearer credentials stay in the main process. Events only invalidate history.
 const { memberID } = require('./presence.cjs')
+function notificationContent(mention, preview) {
+  function plain(value, limit) {
+    if (typeof value !== 'string' || value.length > 32768) return ''
+    const chars = Array.from(value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\s]+/gu,' ').trim())
+    return chars.length > limit ? chars.slice(0,limit-1).join('')+'…' : chars.join('')
+  }
+  const author=plain(preview?.author,48), room=plain(preview?.room,48), text=plain(preview?.text,180)
+  if (!author || !text) return {title:'VibeCord', body:mention?'Вас упомянули в чате':'Новое сообщение в чате'}
+  return {title:author+(room?' · #'+room:' · Личное сообщение'),body:(mention?'Вас упомянули · ':'')+text}
+}
+
 function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
   let socket, retry, watchdog, generation = 0
   function stop() {
@@ -132,13 +143,13 @@ function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
     return request(base+'/'+channel+'/read',{id},token())
   })
   let lastNotice=0
-  ipcMain.handle('chat:notify',async (event,channel,mention)=>{
+  ipcMain.handle('chat:notify',async (event,channel,mention,preview)=>{
     authorize(event,channel)
     const { Notification,BrowserWindow }=require('electron')
     if (!Notification.isSupported() || Date.now()-lastNotice<1500) return
     lastNotice=Date.now()
     const session=token()
-    const notice=new Notification({icon,title:'VibeCord',body:mention===true?'Вас упомянули в чате':'Новое сообщение в чате',silent:true})
+    const notice=new Notification({icon,...notificationContent(mention===true,preview),silent:true})
     notice.on('click',()=>{
       if(wc.isDestroyed()||!trusted(wc.mainFrame)||session!==token()) return
       const win=BrowserWindow.fromWebContents(wc)
@@ -154,11 +165,17 @@ function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
   }
   ipcMain.handle('chat:emojis',(event,server)=>{
     authorize(event)
-    return request('/api/v1/chat/emojis'+scope(server),undefined,token(),'GET')
+    return request('/api/v1/chat/emojis'+scope(server)+'&animated=1',undefined,token(),'GET')
   })
-  ipcMain.handle('chat:add-emoji',(event,name,image,server)=>{
+  ipcMain.handle('chat:add-emoji',(event,name,image,server,delays)=>{
     authorize(event)
-    if(typeof name!=='string'||!/^[a-z0-9_]{2,32}$/.test(name)||typeof image!=='string'||image.length>44000)throw Error('invalid_emoji')
+    if(typeof name!=='string'||!/^[a-z0-9_]{2,32}$/.test(name))throw Error('invalid_emoji')
+    if(delays!==undefined){
+      if(!Array.isArray(delays)||delays.length<2||delays.length>24||delays.some(d=>!Number.isInteger(d)||d<20)||
+        delays.reduce((a,b)=>a+b,0)>10000||!(image instanceof Uint8Array)||image.length!==delays.length*16384)throw Error('invalid_emoji')
+      return request('/api/v1/chat/emojis'+scope(server),{name,image:Buffer.from(image).toString('base64'),delays_ms:delays},token())
+    }
+    if(typeof image!=='string'||image.length>44000)throw Error('invalid_emoji')
     return request('/api/v1/chat/emojis'+scope(server),{name,image},token())
   })
   ipcMain.handle('chat:reactions',(event,channel,ids)=>{
@@ -250,4 +267,4 @@ function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
   wc.on('did-start-loading', stop)
   return stop
 }
-module.exports = { setupChat }
+module.exports = { setupChat, notificationContent }

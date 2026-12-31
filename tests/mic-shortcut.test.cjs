@@ -8,15 +8,15 @@ const api = {}
 runInNewContext(ts.transpile(readFileSync(require.resolve('../src/mic-shortcut.ts'), 'utf8'),
   { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }), { exports: api, require })
 
-test('physical key combinations work across layouts and reject unsafe keys', () => {
+test('physical key combinations work across layouts and reject invalid accelerators', () => {
   const event = { ctrlKey:true, shiftKey:true, code:'KeyM', key:'Ь', getModifierState: () => false }
   assert.equal(api.accelerator(event), api.defaultKey)
   assert.ok(validShortcut(api.defaultKey))
-  assert.equal(api.accelerator({...event, ctrlKey:false}), '')
-  assert.equal(api.accelerator({...event, code:'KeyR'}), '')
+  assert.equal(api.accelerator({...event, ctrlKey:false}), 'Shift+M')
+  assert.equal(api.accelerator({...event, code:'KeyR'}), 'Control+Shift+R')
   assert.equal(api.accelerator({...event, code:'F11', altKey:true, ctrlKey:false}), 'Alt+Shift+F11')
   assert.equal(api.accelerator({...event, getModifierState: () => true}), '')
-  for (const key of ['M','Alt+F4','Control+W','Control+Shift+','Control+F13',null]) assert.equal(validShortcut(key), false)
+  for (const key of ['Control+Shift+','Control+F25','num10','Shift+Shift+M','numsub\n','Control','',null]) assert.equal(validShortcut(key), false)
 })
 
 test('global registration suppresses repeated callbacks and releases old bindings', () => {
@@ -88,7 +88,7 @@ test('Alt+2 works even with a silent global registration and handles both delive
   press()
   assert.equal(calls,1)
   time += 500
-  press('Numpad2')
+  press('Digit2')
   globalPress('Alt+2')
   assert.equal(calls,2)
   time += 500
@@ -99,12 +99,13 @@ test('Alt+2 works even with a silent global registration and handles both delive
   assert.equal(calls,3)
 })
 
-test('single keys work outside editors and only non-printable single keys register globally',async()=>{
+test('single keys register globally and pause in VibeCord editors',async()=>{
   const vue=require('vue'), local={}, handlers={}, registrations=[]
   let calls=0
+  const document={hasFocus:()=>true,activeElement:null}
   runInNewContext(ts.transpile(readFileSync(require.resolve('../src/mic-shortcut.ts'),'utf8'),
     {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}),{
-    exports:local,require:()=>({...vue,onBeforeUnmount(){}}),
+    document, exports:local,require:()=>({...vue,onBeforeUnmount(){}}),
     localStorage:{getItem(){return null},setItem(){}},
     window:{addEventListener(k,v){handlers[k]=v},mediaSpike:{
       bindVoiceShortcut:async (key,action)=>{if(action==="mic")registrations.push(key);return validShortcut(key)},
@@ -118,15 +119,26 @@ test('single keys work outside editors and only non-printable single keys regist
       target:{closest:q=>editor&&q.includes('textarea')}})
     return stopped
   }
-  s.background.value=true
   s.recording.value=true
   press('KeyM')
   await vue.nextTick()
   assert.equal(s.key.value,'M')
   assert.equal(registrations.at(-1),'')
+  s.setBackground(true)
+  await vue.nextTick()
+  assert.equal(s.recording.value,false)
+  assert.equal(registrations.at(-1),'M')
+  document.activeElement={isContentEditable:true}
+  handlers.focusin()
+  await vue.nextTick()
+  assert.equal(registrations.at(-1),'')
   assert.equal(press('KeyM',true),false)
   handlers.system('M')
   assert.equal(calls,0)
+  handlers.blur()
+  await vue.nextTick()
+  assert.equal(registrations.at(-1),'M')
+  handlers.system('M')
   press('KeyM')
   press('KeyM',false,true)
   assert.equal(calls,1)
@@ -174,21 +186,53 @@ test('headphones and mic are independent in the window, PiP, recorder and backgr
   assert.match(headphones.hint.value,/микрофон/)
   assert.equal(headphones.recording.value,true)
   handlers.system('Alt+2')
-  handlers.keydown(key('F8'))
+  handlers.keydown(key('NumpadSubtract'))
   headphones.background.value=true
   await vue.nextTick()
   assert.equal(active.get('mic'),'Alt+2')
-  assert.equal(active.get('headphones'),'F8')
-  assert.equal(saved.get('vibecord.headphonesKey'),'F8')
+  assert.equal(active.get('headphones'),'numsub')
+  assert.equal(saved.get('vibecord.headphonesKey'),'numsub')
   assert.equal(saved.get('vibecord.headphonesBackgroundKey'),'true')
   handlers.system('Alt+2')
-  shortcuts.keydown(key('F8'))
-  handlers.system('F8')
+  shortcuts.keydown(key('NumpadSubtract'))
+  handlers.system('numsub')
   assert.deepEqual(calls,['deaf','mic','deaf'])
   joined.value=false
   await vue.nextTick()
   assert.equal(active.get('mic'),'')
   assert.equal(active.get('headphones'),'')
-  handlers.system('F8')
+  handlers.system('numsub')
   assert.equal(calls.length,3)
+})
+
+test('numpad minus, operators, digits and ordinary keys have distinct global accelerators',()=>{
+  const keys={
+    NumpadSubtract:'numsub', Minus:'-', NumpadAdd:'numadd', NumpadMultiply:'nummult',
+    NumpadDivide:'numdiv', NumpadDecimal:'numdec', KeyM:'M', Space:'Space',
+    ArrowLeft:'Left', BracketRight:']', Backslash:'\\', F24:'F24', Tab:'Tab', Enter:'Enter'
+  }
+  for(let n=0;n<10;n++){
+    keys['Numpad'+n]='num'+n
+    keys['Digit'+n]=String(n)
+  }
+  for(const [code,key] of Object.entries(keys)){
+    const press={code,getModifierState:()=>false}
+    assert.equal(api.accelerator(press),key)
+    assert.ok(validShortcut(key),key)
+    const chord=api.accelerator({...press,ctrlKey:true,shiftKey:true,altKey:true,metaKey:true})
+    assert.equal(chord,'Control+Alt+Shift+Super+'+key)
+    assert.ok(validShortcut(chord))
+  }
+  assert.equal(api.keyLabel('numsub'),'Num −')
+  assert.equal(api.keyLabel('num2'),'Num 2')
+  let callback
+  const received=[]
+  const mic=micShortcut({
+    register(key,fn){assert.equal(key,'numsub');callback=fn;return true},
+    unregister(){}
+  },key=>received.push(key))
+  assert.ok(mic.bind('numsub'))
+  callback()
+  callback()
+  assert.deepEqual(received,['numsub'])
 })

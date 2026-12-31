@@ -113,7 +113,7 @@ const bannerPreview=computed(()=>banner.value??art.value[props.current.id]?.bann
     </template>
     <button class="server-tile add" title="Создать сервер или вступить" aria-label="Добавить сервер" @click="open('create')">+</button>
   </nav>
-  <dialog ref="dialog" class="server-dialog" aria-label="Управление сервером" @cancel="busy && $event.preventDefault()" @click.self="!busy && dialog?.close()">
+  <dialog ref="dialog" class="server-dialog" aria-label="Управление сервером" @cancel="busy && $event.preventDefault()" closedby="any">
     <form @submit.prevent="submit">
       <header><h2>{{ page==='manage'?current.name:'Добавить сервер' }}</h2><button type="button" aria-label="Закрыть" :disabled="busy" @click="dialog?.close()">×</button></header>
       <div v-if="page!=='manage'" class="tabs">

@@ -38,3 +38,42 @@ test('a locked Linux keyring preserves the file for retry and basic_text never s
   assert.equal(await store.save(token),false)
   assert.equal(await store.read(),null)
 })
+
+test('Linux can persist after unlock and logout waits for a pending save', async t => {
+  const {file,storage}=await fixture(t)
+  let available=false
+  storage.isAsyncEncryptionAvailable=async()=>available
+  storage.getSelectedStorageBackend=()=>'kwallet6'
+  const store=createSessionStore(file,storage,'linux')
+  assert.equal(await store.save(token),false)
+  available=true
+  assert.ok(await store.save(token))
+  assert.equal(await createSessionStore(file,storage,'linux').read(),token)
+  let release
+  storage.encryptStringAsync=()=>new Promise(resolve=>{ release=()=>resolve(Buffer.from('sealed')) })
+  const saving=store.save(token)
+  const clearing=store.clear()
+  await new Promise(resolve=>setImmediate(resolve))
+  release()
+  assert.ok(await saving)
+  await clearing
+  assert.equal(await store.read(),null)
+})
+
+test('Hyprland selects libsecret without overriding explicit password stores or other desktops', () => {
+  const {configureLinuxStorage}=require('../electron/session-store.cjs')
+  function switches(env, explicit=false) {
+    const calls=[]
+    configureLinuxStorage({
+      hasSwitch:name=>name==='password-store' && explicit,
+      appendSwitch:(...args)=>calls.push(args)
+    },env)
+    return calls
+  }
+  for(const env of [{XDG_CURRENT_DESKTOP:'Hyprland'}, {XDG_CURRENT_DESKTOP:'custom:hyprland'},
+    {XDG_SESSION_DESKTOP:'hyprland'}, {DESKTOP_SESSION:'Hyprland'}, {HYPRLAND_INSTANCE_SIGNATURE:'running'}]) {
+    assert.deepEqual(switches(env),[['password-store','gnome-libsecret']])
+    assert.deepEqual(switches(env,true),[])
+  }
+  for(const desktop of ['KDE','GNOME','sway',undefined]) assert.deepEqual(switches({XDG_CURRENT_DESKTOP:desktop}),[])
+})

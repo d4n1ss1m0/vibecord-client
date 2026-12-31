@@ -65,6 +65,8 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
   const activeChat=computed(()=>channels.value.find(c=>c.kind!=='voice'&&c.id===selected.value)??general)
   const notifications=ref(localStorage.getItem('vibecord.notifications')!=='false')
   watch(notifications,value=>localStorage.setItem('vibecord.notifications',String(value)))
+  const notificationPreview=ref(localStorage.getItem('vibecord.notificationPreview')!=='false')
+  watch(notificationPreview,value=>localStorage.setItem('vibecord.notificationPreview',String(value)))
   const channelError=ref('')
   const drafts=ref(new Map<string,Draft>())
   function openChannel(id:string){
@@ -122,6 +124,31 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
     open.value=false
     if(!account)return
     let disposed=false,running=false,again=false,initial=true
+    const accountId=account.id
+    async function notify(c:Channel, ping:boolean) {
+      let preview
+      if (notificationPreview.value) {
+        try {
+          const {messages}=await api.messages(c.id,[c.latest])
+          const message=messages.find(m=>m.id===c.latest && m.channel===c.id)
+          if (message?.deleted || message?.author.id===accountId) return
+          if (message) {
+            const file=message.file
+            const attachment=file?.type==='image/gif' ? 'GIF' : file?.type.startsWith('image/') ? 'Изображение'
+              : file?.type.startsWith('video/') ? 'Видео' : file?.type.startsWith('audio/') ? 'Аудио' : 'Файл'
+            preview={author:message.author.nickname || message.author.username,
+              room:c.kind==='dm' ? '' : c.name,
+              text:(file && message.text==='📎' ? '' : message.text.trim()) || (file ? attachment+' · '+file.name : '')}
+            ping=message.mentions?.includes(accountId) ?? ping
+          }
+        } catch { /* Keep a generic notification if the message cannot be fetched. */ }
+        const current=channels.value.find(channel=>channel.id===c.id)
+        if (!current?.unread || current.latest!==c.latest) return
+      }
+      if(disposed || !notifications.value || quiet() || document.hasFocus() ||
+        (c.kind==='text' && mutedServers.value.includes(serverOf(c)))) return
+      await api.notify(c.id,ping,notificationPreview.value ? preview : undefined)
+    }
     async function sync(){
       if(disposed)return
       if(running){again=true;return}
@@ -134,6 +161,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
           // A list request started before opening a DM must never redirect its composer to general.
           const current=activeChat.value
           if(current.kind==='dm'&&!next.some(c=>c.id===current.id))next.push(current)
+          const notices: [Channel,boolean][]=[]
           for(const c of next){
             if((c.kind==='text'&&mutedServers.value.includes(serverOf(c)))||initial||quiet()||c.kind==='voice'||!c.unread)continue
             const prev=channels.value.find(old=>old.id===c.id)
@@ -141,10 +169,11 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
             const ping=c.mentions>(prev?.mentions??0)
             const viewing=open.value && selected.value===c.id && document.hasFocus()
             if(notifications.value && (ping || !viewing))alert()
-            if(notifications.value && !document.hasFocus())void api.notify(c.id,ping).catch(()=>{})
+            if(notifications.value && !document.hasFocus())notices.push([c,ping])
           }
           initial=false
           channels.value=next
+          for (const [channel,ping] of notices) void notify(channel,ping).catch(()=>{})
           servers.value=list??[]
           announcement.value=notice
           if(pending)selectServer(pending)
@@ -191,6 +220,6 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
       createError.value=String(e).includes('409')?'Имя занято или достигнут лимит каналов.':'Не удалось создать канал. Проверьте права и подключение.'
     }finally{creating.value=false}
   }
-  return {mainMenu,showMainMenu,announcement,servers,serverID,serverChanged,currentServer,canManage,allVoice,category,selectServer,muteServer,mutedServers,unreadServers,directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,channelError,drafts,
+  return {mainMenu,showMainMenu,announcement,servers,serverID,serverChanged,currentServer,canManage,allVoice,category,selectServer,muteServer,mutedServers,unreadServers,directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,notificationPreview,channelError,drafts,
     createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels:()=>refresh()}
 }
