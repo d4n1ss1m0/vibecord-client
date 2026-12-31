@@ -81,7 +81,7 @@ function go(m:Message){
           <button v-for="m in rows" :key="m.id" class="result" @click="go(m)">
             <span class="meta"><b>{{m.author.nickname}}</b><span v-if="channel.kind!=='dm'"># {{channels.find(c=>c.id===m.channel)?.name}}</span><time>{{stamp.format(new Date(m.created_at))}}</time></span>
             <span class="excerpt">{{m.text==='📎' && m.file?'':m.text}}</span>
-            <span v-if="m.file" class="filename">{{m.file.name}}</span>
+            <span v-if="m.file" class="filename">{{[m.file,...(m.extra_files ?? [])].map(f=>f.name).join(' · ')}}</span>
           </button>
           <p v-if="error" role="alert">{{error}}</p>
           <p v-else-if="busy" role="status">Ищем…</p>

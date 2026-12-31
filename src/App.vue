@@ -13,6 +13,10 @@ import PanelDivider from './PanelDivider.vue'
 import ServerRail from './ServerRail.vue'
 import { useChannels } from './channels'
 import AvatarFace from './AvatarFace.vue'
+import VoiceTile from './VoiceTile.vue'
+import CallDuration from './CallDuration.vue'
+import { callStarts } from './call-duration'
+import { moveDestination } from './voice-move'
 import ProfileEditor from './ProfileEditor.vue'
 import { useProfiles, type Presence } from './profiles'
 import MemberCard from './MemberCard.vue'
@@ -37,6 +41,7 @@ const retrySession = ref(false), sessionWarning = ref(false)
 const authReady = ref(false), authMode = ref<'login'|'register'>('login')
 const username = ref(''), nickname = ref(''), password = ref(''), inviteCode = ref('')
 const activeRoom = ref('')
+let voiceJoin = ''
 const busy = ref(false), joined = ref(false), deaf = ref(false), mic = ref(false)
 const sharing = ref(false), systemAudio = ref(false), audioRequested = ref(true)
 const height = ref(1080), fps = ref(60), bitrate = ref(12), relay = ref(false)
@@ -54,6 +59,11 @@ const wholeApp = ref(false)
 const windowAudioReady = ref(false)
 const audioNotice = ref('')
 const shareDialog = ref(false)
+const fullscreenStream = shallowRef<HTMLElement>()
+function syncFullscreenStream() {
+  const element = document.fullscreenElement
+  fullscreenStream.value = element instanceof HTMLElement && element.matches('.broadcast') ? element : undefined
+}
 const monitors = ref<MediaDeviceInfo[]>([]), monitorId = ref('')
 async function refreshMonitors() {
   const devices = await navigator.mediaDevices.enumerateDevices()
@@ -66,6 +76,7 @@ const localVideo = shallowRef<MediaStreamTrack>()
 const preview = ref(false)
 const sharingParticipant = ref('')
 const presenceUsers = ref<Presence[]>([])
+const voiceStarts = shallowRef(new Map<string,number>())
 const {profiles,apply:applyProfile}=useProfiles(authUser,presenceUsers)
 const presenceListError = ref('')
 const presenceHeartbeatError = ref('')
@@ -129,6 +140,74 @@ const hiddenNotice=ref(-1)
 const { mainMenu,showMainMenu,announcement,servers,currentServer,serverChanged,selectServer,canManage,allVoice,category,mutedServers,muteServer,unreadServers,directChannels,directError,openDirect,textChannels,availableScreens,activeChat,openChannel,notifications,notificationPreview,channelError,drafts,
   createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels } =
   useChannels(authUser,chatOpen,()=>{if(!deaf.value)cue('message_notification')},()=>myPresence.value?.mode==='dnd')
+const canMoveVoice = computed(() => canManage.value || authUser.value?.role === 'admin')
+const draggedMember = ref<{user:string, from:string}>()
+const dropRoom = ref('')
+const moveNotice = ref('')
+let noticeTimer: ReturnType<typeof setTimeout>
+const pendingMove = ref<{user:string, to:string}>()
+function showMoveNotice(text:string) {
+  clearTimeout(noticeTimer)
+  moveNotice.value = text
+  const pending = pendingMove.value
+  noticeTimer = setTimeout(() => {
+    if (pending && pending === pendingMove.value) {
+      pendingMove.value = undefined
+      showMoveNotice('Не удалось подтвердить переход участника.')
+    } else moveNotice.value = ''
+  }, pending ? 18000 : 4000)
+}
+watch(presenceUsers, users => {
+  const pending = pendingMove.value
+  if (!pending) return
+  const arrived = users.find(p => p.id === pending.user && p.room === pending.to)
+  if (arrived) {
+    pendingMove.value = undefined
+    showMoveNotice(arrived.nickname + ' перешёл в «' + (allVoice.value.find(c=>c.id===pending.to)?.name ?? 'голосовой канал') + '».')
+  }
+})
+watch(() => authUser.value?.id, () => {
+  clearTimeout(noticeTimer)
+  pendingMove.value = undefined
+  moveNotice.value = ''
+  endDrag()
+})
+onBeforeUnmount(() => clearTimeout(noticeTimer))
+function endDrag() {
+  draggedMember.value = undefined
+  dropRoom.value = ''
+}
+watch(currentServer, (next,old) => { if (next?.id !== old?.id) endDrag() })
+function dragMember(event:DragEvent, user:string, from:string) {
+  if (!event.dataTransfer || !canMoveVoice.value || user === authUser.value?.id) return event.preventDefault()
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-vibecord-member', user)
+  draggedMember.value = {user,from}
+}
+function dragOverRoom(event:DragEvent, to:string) {
+  if (!draggedMember.value || draggedMember.value.from === to || !canMoveVoice.value) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropRoom.value = to
+}
+function leaveDropRoom(event:DragEvent, id:string) {
+  if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return
+  if (dropRoom.value === id) dropRoom.value = ''
+}
+async function dropMember(event:DragEvent, to:string) {
+  const drag = draggedMember.value
+  endDrag()
+  if (!drag || drag.from === to || !canMoveVoice.value || event.dataTransfer?.getData('application/x-vibecord-member') !== drag.user) return
+  try {
+    await window.mediaSpike.presence.move(drag.user,drag.from,to)
+    pendingMove.value = {user:drag.user,to}
+    showMoveNotice('Перемещение запрошено. Ожидаем подключения участника…')
+  } catch (e) {
+    pendingMove.value = undefined
+    showMoveNotice(String(e).includes('403') ? 'Недостаточно прав для перемещения.' :
+      'Перемещение недоступно. Проверьте, что участник ещё в канале и его клиент обновлён.')
+  }
+}
 const directUnread=computed(()=>directChannels.value.reduce((sum,c)=>sum+c.unread,0))
 const offlineUsers=computed(()=>presenceUsers.value.filter(p=>!p.online && !onlineUsers.value.some(u=>u.id===p.id)))
 const settingsOpen = ref(false)
@@ -438,6 +517,7 @@ function reset(r: Room) {
   sharingParticipant.value = ''
   state.value = 'Вне комнаты'
   activeRoom.value = ''
+  voiceJoin = ''
 }
 async function enterRoom(roomId: string) {
   chatOpen.value = false
@@ -447,7 +527,7 @@ async function enterRoom(roomId: string) {
 }
 async function updatePresence() {
   try {
-    await window.mediaSpike.presence.heartbeat({room: activeRoom.value, sharing: sharing.value, watching: [...watching], microphone_muted: joined.value && !mic.value, deafened: joined.value && deaf.value})
+    await window.mediaSpike.presence.heartbeat({room: activeRoom.value, join:voiceJoin, sharing: sharing.value, watching: [...watching], microphone_muted: joined.value && !mic.value, deafened: joined.value && deaf.value})
     presenceHeartbeatError.value = ''
   } catch (e) { presenceHeartbeatError.value = e instanceof Error ? e.message : 'ошибка heartbeat' }
 }
@@ -463,8 +543,16 @@ function startPresence() {
       const result = await window.mediaSpike.presence.list()
       if(revision!==modeRevision)return
       if (authUser.value !== user) return
+      voiceStarts.value = callStarts(result.users, performance.now())
       presenceUsers.value = result.users
       presenceListError.value = ''
+      if (result.voice_move && joined.value && !busy.value) {
+        const target = moveDestination(result.voice_move, voiceJoin, activeRoom.value, allVoice.value)
+        if (target) void run(async () => {
+          await switchRoom(target.id, true)
+          if (activeRoom.value === target.id) showMoveNotice('Администратор переместил вас в «' + target.name + '». Микрофон выключен.')
+        })
+      }
     } catch (e) {
       if (authUser.value === user && /HTTP 401 unauthorized/.test(String(e))) {
         await logout().catch(()=>{})
@@ -483,11 +571,12 @@ function startPresence() {
     presenceTimer = undefined
     window.removeEventListener('focus', refresh)
     window.removeEventListener('online', refresh)
+    voiceStarts.value = new Map()
     presenceUsers.value = []
   }
 }
 let stopPresence = () => {}
-async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: string}) {
+async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: string}, movedDeaf?: boolean) {
   const r = new Room({ webAudioMix: true })
   room = r
   state.value = 'Подключение'
@@ -531,6 +620,9 @@ async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: 
     await r.connect(grant.url, grant.token, {autoSubscribe: false, rtcConfig: {iceTransportPolicy: relay.value ? 'relay' : 'all'}})
     if (selectedInput.value) await r.switchActiveDevice('audioinput', selectedInput.value).catch(() => { settingsError.value = 'Выбранный микрофон недоступен.'; return false })
     if (selectedOutput.value) await r.switchActiveDevice('audiooutput', selectedOutput.value).catch(() => { settingsError.value = 'Выбранное устройство вывода недоступно.'; return false })
+    if (room !== r) return
+    voiceJoin = crypto.randomUUID()
+    deaf.value = movedDeaf ?? false
     joined.value = true
     activeRoom.value = roomId
     state.value = 'В комнате'
@@ -539,15 +631,20 @@ async function connectToRoom(roomId: string, issuedGrant?: {url: string, token: 
     if (room !== r) return
     startSpeakers(r)
     cue('user_join')
+    if (movedDeaf === undefined) await restoreMicrophone(r)
   } catch (e) { await r.disconnect(); reset(r); throw e }
 }
-async function switchRoom(roomId: string) {
+async function switchRoom(roomId: string, moved = false) {
   if (!room || roomId === activeRoom.value) return
   const oldRoom = room
+  const movedDeaf = moved ? deaf.value : undefined
   const grant = await window.mediaSpike.token(roomId)
+  if (room !== oldRoom) return
+  if (moved) shareDialog.value = false
   if (sharing.value) await oldRoom.localParticipant.setScreenShareEnabled(false)
+  if (room !== oldRoom) return
   await oldRoom.disconnect()
-  await connectToRoom(roomId, grant)
+  await connectToRoom(roomId, grant, movedDeaf)
 }
 async function login() {
   const result = await window.mediaSpike.auth.login({username:username.value,password:password.value})
@@ -600,13 +697,39 @@ async function setMicrophone(enabled: boolean) {
     if (track) await participant.unpublishTrack(track, true)
   }
 }
+// Save confirmed user actions only. Disconnecting also unpublishes the track.
+function rememberMicrophone(enabled: boolean) {
+  const id = authUser.value?.id
+  if (!id) return
+  try {
+    localStorage.setItem('vibecord.micEnabled.' + id, String(enabled))
+  } catch {
+    error.value = 'Не удалось сохранить состояние микрофона.'
+  }
+}
+async function restoreMicrophone(r: Room) {
+  const id = authUser.value?.id
+  if (!id || room !== r || deaf.value) return
+  try {
+    if (localStorage.getItem('vibecord.micEnabled.' + id) !== 'true') return
+    await setMicrophone(true)
+    if (room !== r) return
+    sync()
+    if (mic.value) return
+  } catch {
+    // A microphone error must not disconnect a listener.
+  }
+  if (room === r) error.value = 'Не удалось включить микрофон. Проверьте устройство и разрешения.'
+}
 async function toggleMicrophone() {
   const currentRoom = room
   if (!currentRoom || deaf.value) return
   const enabled = !currentRoom.localParticipant.isMicrophoneEnabled
   await setMicrophone(enabled)
-  if (room === currentRoom && currentRoom.localParticipant.isMicrophoneEnabled === enabled)
+  if (room === currentRoom && currentRoom.localParticipant.isMicrophoneEnabled === enabled) {
+    rememberMicrophone(enabled)
     cue(enabled ? 'microphone_on' : 'microphone_off')
+  }
 }
 async function toggleDeaf() {
   if (!room) return
@@ -621,6 +744,7 @@ async function toggleDeaf() {
     if (room !== currentRoom) return
     deaf.value = false
   }
+  rememberMicrophone(!deaf.value && currentRoom.localParticipant.isMicrophoneEnabled)
   cue(deaf.value ? 'headphones_off' : 'headphones_on')
 }
 async function share() {
@@ -816,10 +940,12 @@ async function restoreSession() {
   } finally { authReady.value = true }
 }
 onMounted(() => {
+  document.addEventListener('fullscreenchange', syncFullscreenStream)
   window.addEventListener('online', retryUntouchedSession)
   void restoreSession()
 })
 onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', syncFullscreenStream)
   window.clearTimeout(retryTimer)
   window.removeEventListener('online', retryUntouchedSession)
 })
@@ -886,13 +1012,18 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       </button>
       </template>
       <div class="section-label voice-label">Голосовые каналы<button v-if="canManage" class="add-channel" title="Создать голосовой канал" @click="newChannel('voice')">+</button></div>
-      <div v-for="(channel,index) in availableScreens" :key="channel.id" class="channel-entry">
+      <div v-for="(channel,index) in availableScreens" :key="channel.id" class="channel-entry"
+        :class="{ 'voice-drop': dropRoom === channel.id }" @dragover="dragOverRoom($event, channel.id)"
+        @dragleave="leaveDropRoom($event, channel.id)" @drop.prevent="dropMember($event, channel.id)">
         <div v-if="channel.category && availableScreens[index-1]?.category!==channel.category" class="channel-category">{{ channel.category }}</div>
         <button class="channel-row" :class="{ selected: !chatOpen && activeRoom === channel.id }" :disabled="busy" @click="run(() => enterRoom(channel.id))">
-          <span class="channel-icon"><VoiceIcon name="speaker"/></span><span class="channel-name">{{ channel.name }}</span><span v-if="roomUsers(channel.id).length" class="channel-count">{{ roomUsers(channel.id).length }}</span>
+          <span class="channel-icon"><VoiceIcon name="speaker"/></span><span class="channel-name">{{ channel.name }}</span>
+          <CallDuration v-if="roomUsers(channel.id).length" :start="voiceStarts.get(channel.id)" :count="roomUsers(channel.id).length"/>
         </button>
         <div v-if="roomUsers(channel.id).length" class="channel-members" :aria-label="`Участники комнаты ${channel.name}`">
-          <button v-for="person in roomUsers(channel.id)" :key="person.id" class="channel-member" aria-haspopup="dialog" :aria-label="'Профиль ' + person.nickname" @click="openProfile($event,person.id)" :class="{ speaking: memberSpeaking(person) }" :title="person.sharing ? 'Сейчас показывает экран' : person.nickname">
+          <button v-for="person in roomUsers(channel.id)" :key="person.id" class="channel-member"
+            :draggable="canMoveVoice && person.id !== authUser.id" @dragstart="dragMember($event,person.id,channel.id)" @dragend="endDrag"
+            aria-haspopup="dialog" :aria-label="'Профиль ' + person.nickname" @click="openProfile($event,person.id)" :class="{ speaking: memberSpeaking(person) }" :title="person.sharing ? 'Сейчас показывает экран' : person.nickname">
             <span class="channel-member-avatar" :class="person.id === authUser?.id ? 'self-member-avatar' : ''"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)" :title="statusLabels[statusOf(person)]"></i></span>
             <span class="channel-member-name">{{ person.nickname }}</span>
             <span v-if="person.microphone_muted" class="audio-state-icon" :title="person.nickname + ' · микрофон выключен'"><VoiceIcon name="micOff"/></span>
@@ -965,8 +1096,10 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     <div v-if="chatOpen && error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
     <CommunityChat ref="chatPanel" :key="authUser.id+activeChat.id" :channel="activeChat" :drafts="drafts" :user="authUser" :members="chatMembers" :can-manage="canManage" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
     <div v-show="!chatOpen" class="stage-content" :class="{ calling: joined }">
+      <Teleport :to="fullscreenStream ?? 'body'" :disabled="!fullscreenStream">
       <div v-if="error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
       <p v-if="audioNotice" class="audio-warning global-audio-warning" role="status">{{ audioNotice }}</p>
+      </Teleport>
       <template v-if="!joined">
         <div class="home-stage"><div class="home-welcome"><p class="eyebrow">{{ mainMenu ? 'VibeCord' : currentServer?.name ?? 'Круг друзей' }}</p><h1>Привет, {{ authUser?.nickname }}</h1><p>{{ mainMenu ? 'Выбери друга, чтобы открыть его профиль и начать переписку.' : 'Выбери голосовую комнату, чтобы присоединиться к разговору.' }}</p><details class="connection-options"><summary>Настройки соединения</summary><label class="check-label"><input v-model="relay" type="checkbox"> Подключаться через TURN</label></details></div><section v-if="!mainMenu" class="home-section"><header><h2>Голосовые комнаты</h2><span>{{ availableScreens.length }}</span></header><div class="home-rooms"><button v-for="channel in availableScreens" :key="channel.id" class="home-room" :disabled="busy" @click="run(() => enterRoom(channel.id))"><span class="channel-icon">◉</span><div><strong>{{ channel.name }}</strong><small>{{ presenceUsers.filter(p => p.online && p.room === channel.id).length }} в комнате</small></div><b>↗</b></button></div></section><section class="home-section"><header><h2>Сейчас в VibeCord</h2><span>{{ presenceUsers.filter(p => p.online).length }} в сети</span></header><div class="home-presence"><button v-for="person in serverMembers" :key="person.id" class="home-person" @click="openProfile($event,person.id)"><div class="avatar" :class="person.online ? 'remote-avatar' : ''"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)" :title="statusLabels[statusOf(person)]" :class="person.online ? 'online-dot' : 'offline-dot'"></i></div><div><strong>{{ person.nickname }} <small>@{{ person.username }}</small></strong><p>{{ !person.online ? 'Не в сети' : person.sharing ? `Транслирует · ${allVoice.find(c => c.id === person.room)?.name ?? person.room}` : person.room ? `В голосе · ${allVoice.find(c => c.id === person.room)?.name ?? person.room}` : statusLabels[statusOf(person)] }}</p></div><span v-if="person.sharing" class="live-tag">LIVE</span></button><p v-if="!serverMembers.length" class="empty-streams">Загружаем список участников…</p></div></section><button v-if="authUser?.role === 'admin'" class="home-invite" @click="run(createInvite)">＋ Создать приглашение</button></div>
       </template>
@@ -977,24 +1110,29 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
 
         </div>
         <div class="voice-tiles">
-          <div class="voice-tile local-tile" :class="{ speaking: speakingSelf }">
-            <div class="avatar large self-avatar"><AvatarFace :id="authUser.id" :name="authUser.nickname"/></div>
+          <VoiceTile local :id="authUser.id" :name="authUser.nickname" :class="{ speaking: speakingSelf }">
             <strong><VoiceIcon v-if="deaf || !mic" :name="deaf ? 'muted' : 'micOff'"/>{{ authUser.nickname }} (вы)</strong>
-          </div>
-          <div v-for="person in people" :key="person.id" class="voice-tile" :class="{ speaking: speakers.has(person.id) }">
+          </VoiceTile>
+          <VoiceTile v-for="person in people" :key="person.id" :id="person.id" :name="person.name" :class="{ speaking: speakers.has(person.id) }">
             <button v-if="person.screen && !watching.has(person.id)" class="mini-stream" @click="view(person.id)"><span class="live-dot"/>Смотреть</button>
-            <div class="avatar large remote-avatar"><AvatarFace :id="person.id" :name="person.name"/></div>
             <strong>
               <VoiceIcon v-if="remoteVoiceState(person.id)?.microphone_muted" name="micOff" :title="'Микрофон выключен · ' + person.name"/>
               <VoiceIcon v-if="remoteVoiceState(person.id)?.deafened" name="headphonesOff" :title="'Наушники выключены · ' + person.name"/>
               <VoiceIcon v-if="preference(person.id).muted" name="muted" :title="'Заглушен только для вас · ' + person.name"/>
               {{ profiles.get(person.id)?.nickname ?? person.name }}
             </strong>
-          </div>
+          </VoiceTile>
         </div>
       </div>
     </div>
-      <div v-if="joined && !chatOpen" class="floating-controls"><VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/><button :class="{ casting: sharing }" :disabled="busy" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button><span></span><button class="leave-control" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button></div>
+    <Teleport :to="fullscreenStream ?? 'body'" :disabled="!fullscreenStream">
+      <div v-if="joined && !chatOpen" class="floating-controls" role="group" aria-label="Управление звонком">
+        <VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/>
+        <button :class="{ casting: sharing }" :disabled="busy" :aria-pressed="sharing" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button>
+        <span></span>
+        <button class="leave-control" :disabled="busy" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button>
+      </div>
+    </Teleport>
   </section>
   <aside v-if="showMembers" class="member-panel"><PanelDivider side="right"/><header><strong>Участники</strong><span class="member-total">{{ rosterOnline.length + rosterOffline.length }}</span></header><p v-if="presenceListError || presenceHeartbeatError" class="presence-sync-error">Синхронизация: {{ presenceListError || presenceHeartbeatError }}</p><div class="member-list"><h3 v-if="rosterOnline.length">В сети · {{ rosterOnline.length }}</h3><button v-for="person in rosterOnline" :key="person.id" class="member-item" :class="{ speaking: memberSpeaking(person) }" aria-haspopup="dialog" @click="openProfile($event,person.id)">
       <span class="avatar" :class="person.id === authUser.id ? 'self-avatar' : 'remote-avatar'"><AvatarFace :id="person.id" :name="person.nickname"/><i :data-status="statusOf(person)" :title="statusLabels[statusOf(person)]"></i></span>
@@ -1025,6 +1163,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <footer><button type="button" :disabled="creating" @click="createDialog?.close()">Отмена</button><button class="primary-button" :disabled="creating||!channelName.trim()">Создать</button></footer>
     </form>
   </dialog>
+  <div v-if="moveNotice" class="voice-move-notice" role="status">{{ moveNotice }}</div>
   <div v-if="inviteOpen" class="modal-backdrop" @click.self="inviteOpen = false"><div class="invite-modal"><button class="modal-close" @click="inviteOpen = false">×</button><div class="brand-mark">V</div><h2>Приглашение</h2><p>Передай этот одноразовый код одному другу. Он понадобится только при создании аккаунта.</p><textarea class="text-input invite-code" readonly :value="inviteCode"></textarea><button class="primary-button" @click="inviteOpen = false">Готово</button></div></div>
   <dialog ref="settingsDialog" class="preferences" aria-label="Настройки" @cancel.prevent="closeSettings" closedby="any">
     <div class="preferences-body">
@@ -1115,6 +1254,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       </section>
     </div>
   </dialog>
+  <Teleport :to="fullscreenStream ?? 'body'" :disabled="!fullscreenStream">
   <div v-if="shareDialog" class="modal-backdrop" @click.self="shareDialog = false"><div class="invite-modal share-modal"><button class="modal-close" @click="shareDialog = false">×</button><h2>Что показать?</h2>
     <div class="source-tabs">
       <button :aria-pressed="shareKind === 'window'" @click="shareKind = 'window'"><VoiceIcon name="maximize"/>Окно</button>
@@ -1141,4 +1281,5 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <label class="field-label">Качество<select v-model.number="height" class="text-input"><option :value="720">720p</option><option :value="1080">1080p</option></select></label><label class="field-label">Частота кадров<select v-model.number="fps" class="text-input"><option :value="30">30 FPS</option><option :value="60">60 FPS</option></select></label><label class="field-label">Битрейт<input v-model.number="bitrate" class="text-input" type="number" min="1" max="20"> Мбит/с</label>
     </details>
     <button class="primary-button" :disabled="portal && shareKind === 'window' && audioRequested && !appKey" @click="shareDialog = false; run(share)">{{ shareKind === 'window' ? 'Выбрать окно' : 'Выбрать экран' }}</button></div></div>
+  </Teleport>
 </main></template>

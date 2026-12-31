@@ -61,7 +61,7 @@ else app.whenReady().then(async () => {
         const token = sessionToken
         const body = presenceState
         try {
-          await sendHeartbeat(statusPresence ? {...body, idle:powerMonitor.getSystemIdleTime() >= 300} : audioPresence ? body : { room:body.room, sharing:body.sharing, watching:body.watching }, token)
+          await sendHeartbeat(statusPresence ? {...body, idle:powerMonitor.getSystemIdleTime() >= 300} : audioPresence ? body : { room:body.room, join:body.join, sharing:body.sharing, watching:body.watching }, token)
         } catch (error) {
           if (body === presenceState && token === sessionToken) throw error
         }
@@ -238,10 +238,17 @@ else app.whenReady().then(async () => {
     if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')
     return request('/api/v1/auth/invitations', { role: 'member' }, sessionToken)
   })
+  ipcMain.handle('presence:move', async (event, user, from, to) => {
+    if (!trusted(event.senderFrame) || !sessionToken) throw Error('unauthorized')
+    if (typeof user !== 'string' || !require('./presence.cjs').memberID.test(user) ||
+        ![from,to].every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(id)) || from === to) throw Error('invalid_request')
+    return request('/api/v1/presence/move', {user,from,to}, sessionToken)
+  })
   ipcMain.handle('presence:heartbeat', async (event, input) => {
-    if (!trusted(event.senderFrame) || !sessionToken || !input || typeof input !== 'object' || Object.keys(input).some(k => !['room','sharing','watching','microphone_muted','deafened'].includes(k)) || typeof input.room !== 'string' || typeof input.sharing !== 'boolean' || !Array.isArray(input.watching) || input.watching.length > 6 || typeof input.microphone_muted !== 'boolean' || typeof input.deafened !== 'boolean' || input.watching.some(id => typeof id !== 'string' || id.length > 64)) throw Error('invalid_request')
+    if (!trusted(event.senderFrame) || !sessionToken || !input || typeof input !== 'object' || Object.keys(input).some(k => !['room','join','sharing','watching','microphone_muted','deafened'].includes(k)) || typeof input.room !== 'string' || typeof input.sharing !== 'boolean' || !Array.isArray(input.watching) || input.watching.length > 6 || typeof input.microphone_muted !== 'boolean' || typeof input.deafened !== 'boolean' || input.watching.some(id => typeof id !== 'string' || id.length > 64)) throw Error('invalid_request')
+    if (input.room && (typeof input.join !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.join))) throw Error('invalid_request')
     wc.setBackgroundThrottling(!input.room)
-    presenceState = { room: input.room, sharing: input.sharing, watching: [...input.watching], microphone_muted: input.room ? input.microphone_muted : false, deafened: input.room ? input.deafened : false }
+    presenceState = { room: input.room, join:input.room ? input.join : undefined, sharing: input.sharing, watching: [...input.watching], microphone_muted: input.room ? input.microphone_muted : false, deafened: input.room ? input.deafened : false }
     return heartbeat()
   })
   ipcMain.handle('profile:get', async (event,id)=>{

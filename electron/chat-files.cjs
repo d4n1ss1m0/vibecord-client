@@ -7,21 +7,28 @@ function setupFiles({ipcMain, api, wc, token, trusted}, authorize) {
   function progress(id, value) {
     if (!wc.isDestroyed() && trusted(wc.mainFrame)) wc.send('chat:progress', id, value)
   }
-  ipcMain.handle('chat:upload', async (event, channel, id, text, name, bytes, reply) => {
+  ipcMain.handle('chat:upload', async (event, channel, id, text, files, reply) => {
     authorize(event, channel)
     if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || typeof text !== 'string' || [...text].length>2000 ||
-        typeof name !== 'string' || !name || name.length>240 || !(bytes instanceof Uint8Array) || !bytes.length || bytes.length>limit) throw Error('invalid_file')
+        !Array.isArray(files) || !files.length || files.length>10) throw Error('invalid_file')
+    let total=0
+    for (const file of files) {
+      if (!file || typeof file.name !== 'string' || !file.name || file.name.length>240 ||
+          !(file.bytes instanceof Uint8Array) || !file.bytes.length) throw Error('invalid_file')
+      total+=file.bytes.length
+      if (total>limit) throw Error('invalid_file')
+    }
     if(reply!==undefined && (typeof reply!=='string'||!/^[1-9]\d{0,18}$/.test(reply))) throw Error('invalid_cursor')
     const form = new FormData()
     form.append('message', JSON.stringify({client_id:id,text,reply_to:reply}))
-    form.append('file', new Blob([bytes]), name)
+    for (const {name,bytes} of files) form.append('file', new Blob([bytes]), name)
     const req = new Request(new URL('/api/v1/chat/files?channel='+channel,api), {method:'POST',body:form})
     let sent=0, last=0
     const body=req.body.pipeThrough(new TransformStream({
       transform(chunk,controller) {
         controller.enqueue(chunk)
         sent+=chunk.length
-        const percent=Math.min(99,Math.floor(sent*100/bytes.length))
+        const percent=Math.min(99,Math.floor(sent*100/total))
         if (percent>last) progress(id,last=percent)
       }
     }))

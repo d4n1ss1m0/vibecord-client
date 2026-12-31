@@ -48,7 +48,7 @@ interface Window {
       favorites(owner:string,action:'remove',id:string):Promise<void>
       favorites(owner:string,action:'link'|'source'|'upload',value:string,bytes?:Uint8Array):Promise<import('./gifs').SavedGif>
       reuseGif(channel:string,id:string,source:string,reply?:string):Promise<import('./chat').Message>
-      upload(channel:string,id:string,text:string,name:string,bytes:Uint8Array,reply?:string):Promise<import('./chat').Message>
+      upload(channel:string,id:string,text:string,files:{name:string,bytes:Uint8Array}[],reply?:string):Promise<import('./chat').Message>
       edit(channel:string,id:string,text:string): Promise<import('./chat').Message>
       remove(channel:string,id:string): Promise<void>
       messages(channel:string,ids:string[]): Promise<{messages:import('./chat').Message[]}>
@@ -73,8 +73,9 @@ interface Window {
     }
     presence: {
       status(mode:import('./status').Mode):Promise<void>
-      heartbeat(input: {room:string, sharing:boolean, watching:string[], microphone_muted:boolean, deafened:boolean}): Promise<void>
-      list(): Promise<{users:import('./profiles').Presence[]}>
+      move(user:string, from:string, to:string):Promise<{queued:true}>
+      heartbeat(input: {room:string, join:string, sharing:boolean, watching:string[], microphone_muted:boolean, deafened:boolean}): Promise<void>
+      list(): Promise<{users:import('./profiles').Presence[], voice_move?:import('./voice-move').VoiceMove}>
     }
     token(room: string): Promise<{url: string, token: string}>
     portal: boolean
