@@ -13,12 +13,14 @@ import PanelDivider from './PanelDivider.vue'
 import ServerRail from './ServerRail.vue'
 import { useChannels } from './channels'
 import AvatarFace from './AvatarFace.vue'
+import Soundpad from './Soundpad.vue'
 import VoiceTile from './VoiceTile.vue'
 import CallDuration from './CallDuration.vue'
 import { callStarts } from './call-duration'
 import { moveDestination } from './voice-move'
 import ProfileEditor from './ProfileEditor.vue'
 import { useProfiles, type Presence } from './profiles'
+import {inviteDestination,type VoiceInvite} from './chat'
 import MemberCard from './MemberCard.vue'
 import CommunityChat from './CommunityChat.vue'
 import Playback from './Playback.vue'
@@ -41,6 +43,7 @@ const retrySession = ref(false), sessionWarning = ref(false)
 const authReady = ref(false), authMode = ref<'login'|'register'>('login')
 const username = ref(''), nickname = ref(''), password = ref(''), inviteCode = ref('')
 const activeRoom = ref('')
+const soundpad = ref<InstanceType<typeof Soundpad>>()
 let voiceJoin = ''
 const busy = ref(false), joined = ref(false), deaf = ref(false), mic = ref(false)
 const sharing = ref(false), systemAudio = ref(false), audioRequested = ref(true)
@@ -212,9 +215,11 @@ const directUnread=computed(()=>directChannels.value.reduce((sum,c)=>sum+c.unrea
 const offlineUsers=computed(()=>presenceUsers.value.filter(p=>!p.online && !onlineUsers.value.some(u=>u.id===p.id)))
 const settingsOpen = ref(false)
 const voiceServer=computed(()=>allVoice.value.find(c=>c.id===activeRoom.value)?.server_id??(activeRoom.value?'home':undefined))
+const emojiCommunity=computed(()=>servers.value.find(s=>s.id===(activeChat.value.server_id || 'home')))
+const callCommunity=computed(()=>servers.value.find(s=>s.id===voiceServer.value))
 const callLabel=computed(()=>{
   const channel=allVoice.value.find(c=>c.id===activeRoom.value)
-  const community=servers.value.find(s=>s.id===voiceServer.value)
+  const community=callCommunity.value
   return [mainMenu.value||community?.id!==currentServer.value?.id?community?.name:'', channel?.name].filter(Boolean).join(' · ')
 })
 const visibleMember=(person:{id:string})=>mainMenu.value||!currentServer.value||Object.hasOwn(currentServer.value.members,person.id)
@@ -361,6 +366,53 @@ const profileVoiceId = computed(() => {
 function openProfile(event:MouseEvent, id:string) {
   const anchor = event.currentTarget as HTMLElement
   profile.value = profile.value?.anchor === anchor ? undefined : {id,anchor}
+}
+const inviting=ref(false)
+const inviteRoom=computed(()=>{
+  const peer=profileMember.value
+  const server=callCommunity.value
+  if(!peer || !joined.value || !server || !Object.hasOwn(server.members,peer.id) ||
+      peer.room===activeRoom.value || people.value.some(p=>p.id===peer.id))return
+  return allVoice.value.find(c=>c.id===activeRoom.value)
+})
+const inviteNotice=ref('')
+let inviteTimer:ReturnType<typeof setTimeout>
+function reportInvite(text:string){
+  clearTimeout(inviteTimer)
+  inviteNotice.value=text
+  inviteTimer=setTimeout(()=>inviteNotice.value='',4000)
+}
+onBeforeUnmount(()=>clearTimeout(inviteTimer))
+async function inviteProfile(){
+  const target=inviteRoom.value, peer=profileMember.value, account=authUser.value
+  if(!target||!peer||!account||inviting.value)return
+  inviting.value=true
+  profile.value=undefined
+  try{
+    await window.mediaSpike.chat.inviteVoice(peer.id,target.id,voiceJoin,crypto.randomUUID())
+    if(authUser.value?.id!==account.id)return
+    refreshChannels()
+    reportInvite('Приглашение в «'+target.name+'» отправлено в ЛС · '+peer.nickname)
+  }catch(e){
+    if(authUser.value?.id===account.id)reportInvite(String(e).includes('429')?'Слишком много сообщений. Попробуйте чуть позже.':'Не удалось отправить приглашение. Проверьте подключение и доступ к серверу.')
+  }finally{inviting.value=false}
+}
+function acceptVoiceInvite(invite:VoiceInvite){
+  const destination=inviteDestination(invite,allVoice.value)
+  if(!destination){reportInvite('Канал недоступен.');return}
+  void run(async()=>{
+    try{
+      if(room)await switchRoom(destination.id)
+      else await connectToRoom(destination.id)
+      if(activeRoom.value===destination.id){
+        selectServer(invite.server_id)
+        chatOpen.value=false
+      }
+    }catch{
+      refreshChannels()
+      reportInvite('Не удалось подключиться к каналу. Проверьте соединение и доступ к серверу.')
+    }
+  })
 }
 function directProfile() {
   const person=profileMember.value
@@ -1048,6 +1100,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
     <div v-if="joined" class="call-status">
       <NetworkPanel v-if="room" :room="room" :reconnecting="state !== 'В комнате'"/><div class="call-summary" :title="callLabel"><strong>{{ state }}</strong>
       <small>{{ sharing ? (systemAudio ? 'Эфир со звуком' : 'Эфир без звука') : callLabel }}</small></div>
+      <button class="quick-share" title="Саундпад" aria-label="Саундпад" @click="soundpad?.open()"><VoiceIcon name="soundpad"/></button>
       <button class="quick-share" :aria-pressed="sharing" :disabled="busy" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button>
       <button class="quick-leave" :disabled="busy" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button>
     </div>
@@ -1094,7 +1147,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <Playback v-for="track in person.tracks.filter(t => t.source === Track.Source.Microphone)" :key="track.sid" :track="track" :deaf="deaf"/>
     </template>
     <div v-if="chatOpen && error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
-    <CommunityChat ref="chatPanel" :key="authUser.id+activeChat.id" :channel="activeChat" :drafts="drafts" :user="authUser" :members="chatMembers" :can-manage="canManage" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
+    <CommunityChat ref="chatPanel" :rooms="allVoice" :active-room="activeRoom" :busy="busy" @join-voice="acceptVoiceInvite" :key="authUser.id+activeChat.id+(activeChat.server_id || 'home')" :server-name="emojiCommunity?.name" :channel="activeChat" :drafts="drafts" :user="authUser" :members="chatMembers" :can-manage="canManage" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
     <div v-show="!chatOpen" class="stage-content" :class="{ calling: joined }">
       <Teleport :to="fullscreenStream ?? 'body'" :disabled="!fullscreenStream">
       <div v-if="error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
@@ -1125,9 +1178,11 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         </div>
       </div>
     </div>
+    <Soundpad v-if="joined && activeRoom" ref="soundpad" :server-name="callCommunity?.name" :key="voiceJoin" :join="voiceJoin" :room="activeRoom" :user="authUser.id" :people="people" :output="selectedOutput" :deaf="deaf" :volume="outputVolume"/>
     <Teleport :to="fullscreenStream ?? 'body'" :disabled="!fullscreenStream">
       <div v-if="joined && !chatOpen" class="floating-controls" role="group" aria-label="Управление звонком">
         <VoiceButtons :mic="mic" :deaf="deaf" :busy="busy" :joined="joined" @microphone="run(toggleMicrophone)" @headphones="run(toggleDeaf)"/>
+        <button title="Саундпад" aria-label="Саундпад" @click="soundpad?.open()"><VoiceIcon name="soundpad"/></button>
         <button :class="{ casting: sharing }" :disabled="busy" :aria-pressed="sharing" :title="sharing ? 'Остановить показ' : 'Показать экран'" @click="sharing ? run(share) : run(openShareDialog)"><VoiceIcon name="screen"/></button>
         <span></span>
         <button class="leave-control" :disabled="busy" title="Отключиться от комнаты" @click="run(async () => room?.disconnect())"><VoiceIcon name="leave"/></button>
@@ -1149,7 +1204,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <span class="member-meta"><strong>{{ person.nickname }}</strong><small>@{{ person.username }}</small></span>
     </button></div>
   </aside>
-  <MemberCard v-if="profile && profileMember" :key="profileMember.id" :anchor="profile.anchor" :person="profileMember"
+  <MemberCard v-if="profile && profileMember" :key="profileMember.id" :anchor="profile.anchor" :person="profileMember" :invite-room="inviteRoom?.name" :inviting="inviting" @invite="inviteProfile"
     :room-name="allVoice.find(c => c.id === profileMember?.room)?.name ?? profileMember.room"
     :can-mention="(!mainMenu || chatOpen) && chatMembers.some(p=>p.id===profileMember?.id)" :self="profileMember.id === authUser.id" :speaking="memberSpeaking(profileMember)" :audio="preference(profileVoiceId)"
     @change="changeVoice(profileVoiceId, $event)" @close="profile=undefined" @direct="directProfile" @mention="mentionProfile" @edit="editProfile"/>
@@ -1163,7 +1218,8 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <footer><button type="button" :disabled="creating" @click="createDialog?.close()">Отмена</button><button class="primary-button" :disabled="creating||!channelName.trim()">Создать</button></footer>
     </form>
   </dialog>
-  <div v-if="moveNotice" class="voice-move-notice" role="status">{{ moveNotice }}</div>
+  <div v-if="inviteNotice" class="voice-move-notice" role="status">{{ inviteNotice }}</div>
+  <div v-else-if="moveNotice" class="voice-move-notice" role="status">{{ moveNotice }}</div>
   <div v-if="inviteOpen" class="modal-backdrop" @click.self="inviteOpen = false"><div class="invite-modal"><button class="modal-close" @click="inviteOpen = false">×</button><div class="brand-mark">V</div><h2>Приглашение</h2><p>Передай этот одноразовый код одному другу. Он понадобится только при создании аккаунта.</p><textarea class="text-input invite-code" readonly :value="inviteCode"></textarea><button class="primary-button" @click="inviteOpen = false">Готово</button></div></div>
   <dialog ref="settingsDialog" class="preferences" aria-label="Настройки" @cancel.prevent="closeSettings" closedby="any">
     <div class="preferences-body">

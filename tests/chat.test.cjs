@@ -328,7 +328,7 @@ test('notification previews fetch the exact incoming attachment and honor privac
   let latest='0',sync,resolveMessage
   const chat={
     subscribe(fn){sync=fn;return ()=>{}},onOpen:()=>()=>{},
-    channels:async()=>({channels:[{id:'general',name:'общий',kind:'text',latest,unread:Number(latest),mentions:0}]}),
+    channels:async()=>({channels:[{id:'general',name:'общий',kind:'text',latest,unread:Number(latest),mentions:latest==="2"?1:0}]}),
     messages:async(channel,ids)=>{
       calls.push([channel,...ids])
       if(latest==='3')return new Promise(resolve=>{resolveMessage=resolve})
@@ -354,6 +354,7 @@ test('notification previews fetch the exact incoming attachment and honor privac
   latest='2'
   await sync()
   assert.deepEqual(calls,[['general','1']])
+  assert.equal(notices[1][1],true)
   assert.equal(notices[1][2],undefined)
   chats.notificationPreview.value=true
   latest='3'
@@ -370,4 +371,18 @@ test('gallery splits one album into independently addressable media',()=>{
     file:{id:'a',type:'image/png',name:'a.png'},extra_files:[{id:'b',type:'image/gif',name:'b.gif'}]})
   assert.deepEqual(Array.from(entries,e=>e.kind),['pictures','gif'])
   assert.notEqual(entries[0].key,entries[1].key)
+})
+
+test('everyone is a server-only completion and never opens a profile',()=>{
+  const members=[{id:'a',username:'alice',nickname:'Алиса'}]
+  assert.equal(api.suggestions(members,'eve',true)[0].username,'everyone')
+  assert.equal(api.suggestions(members,'все',true)[0].username,'everyone')
+  assert.equal(api.suggestions(members,'eve',false).length,0)
+  assert.equal(api.suggestions(members,'',true)[0].username,'alice')
+  const spans=api.formatChat('**@Everyone**! @everyone. me@everyone @everyone.ru `@everyone` https://example.com/@everyone',{},new Map([['everyone','user']]),true)
+  const tags=spans.filter(s=>s.kind==='everyone')
+  assert.equal(tags.length,2)
+  assert.equal(tags[1].text,'@everyone')
+  assert.ok(tags.every(s=>!s.username))
+  assert.equal(api.formatChat('@everyone',{},new Map(),false).some(s=>s.kind==='everyone'),false)
 })

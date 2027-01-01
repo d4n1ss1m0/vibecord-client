@@ -33,6 +33,7 @@ interface Window {
       addEmoji(name:string,image:string|Uint8Array,server?:string,delays?:number[]):Promise<void>
       react(channel:string,id:string,emoji:string,active:boolean):Promise<void>
       reactions(channel:string,ids:string[]):Promise<{reactions:import('./chat').Reaction[]}>
+      inviteVoice(peer:string,room:string,join:string,id:string):Promise<import('./chat').Message>
       direct(peer:string):Promise<{id:string}>
       channels():Promise<{announcement?:import('./developer').Notice,servers?:import('./chat').Community[],channels:import('./chat').Channel[]}>
       create(kind:'voice'|'text',name:string,server:string,category:string):Promise<import('./chat').Channel>
@@ -53,6 +54,11 @@ interface Window {
       remove(channel:string,id:string): Promise<void>
       messages(channel:string,ids:string[]): Promise<{messages:import('./chat').Message[]}>
       typing(channel:string,active:boolean): Promise<void>
+      pad(room:string,join:string,action:'list'):Promise<import('./soundpad').Clip[]>
+      pad(room:string,join:string,action:'get',id:string):Promise<Uint8Array>
+      pad(room:string,join:string,action:'play'|'delete',id:string):Promise<void>
+      pad(room:string,join:string,action:'upload',id:undefined,upload:{name:string,pcm:Uint8Array}):Promise<import('./soundpad').Clip>
+      onSound(cb:(data:import('./soundpad').SoundEvent)=>void):()=>void
       onTyping(cb:(data:{channel:string,user_id:string,active:boolean})=>void):()=>void
       search(input:import('./search').SearchRequest): Promise<{messages:import('./chat').Message[], more:boolean}>
       history(direction:'before'|'after', cursor:string,channel:string): Promise<{messages:import('./chat').Message[], more:boolean}>

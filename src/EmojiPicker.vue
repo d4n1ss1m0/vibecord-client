@@ -2,7 +2,7 @@
 import {nextTick,ref,shallowRef,watchEffect} from 'vue'
 import {prepareEmoji,type EmojiImage} from './emojiImage'
 import type {Emojis} from './chat'
-const props=defineProps<{server?:string,catalog:Emojis,admin:boolean}>()
+const props=defineProps<{server:string,serverName?:string,catalog:Emojis,admin:boolean}>()
 const emit=defineEmits<{pick:[token:string,message:string],added:[]}>()
 const panel=ref<HTMLElement>()
 const target=ref('')
@@ -87,6 +87,7 @@ defineExpose({open,close:()=>panel.value?.hidePopover()})
       <button v-if="admin" :disabled="busy" @click="editing=!editing">{{editing?'Назад':'+ Добавить'}}</button>
     </header>
     <form v-if="editing" @submit.prevent="add">
+      <small v-if="serverName" class="scope" :title="serverName">Сервер · {{ serverName }}</small>
       <label class="upload"><canvas v-if="image?.animation" ref="preview" width="64" height="64" aria-label="Предпросмотр анимации"></canvas>
         <img v-else-if="image" :src="'data:image/png;base64,'+image.png" alt="Превью">
         {{image?'Заменить файл':'Выбрать файл эмодзи'}}<input type="file" accept="image/png,image/webp,image/jpeg,image/gif" :disabled="busy" @change="choose">
@@ -99,7 +100,7 @@ defineExpose({open,close:()=>panel.value?.hidePopover()})
     </form>
     <div v-else class="grid">
       <template v-if="Object.keys(catalog.custom).length">
-        <small>На сервере</small>
+        <small class="scope" :title="serverName">{{serverName || 'На сервере'}}</small>
         <button v-for="(data,key) in catalog.custom" :key="key" :title="':'+key+':'" @click="pick(':'+key+':')"><img :src="'data:image/png;base64,'+data" :alt="':'+key+':'"></button>
       </template>
       <small>Стандартные</small>
@@ -112,6 +113,7 @@ defineExpose({open,close:()=>panel.value?.hidePopover()})
 header {display:flex;align-items:center;justify-content:space-between;padding:12px 15px;border-bottom:1px solid #353842}
 header button {color:#96e6c6;background:none;font-size:12px}
 .grid {display:grid;grid-template-columns:repeat(7,1fr);padding:10px;height:calc(100% - 46px);overflow:auto;align-content:start}
+.scope {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%;min-width:0}
 .grid small {grid-column:1/-1;color:#aab1bf;padding:6px}
 .grid button {display:grid;place-items:center;min-width:0;height:39px;background:none;border-radius:8px;font-size:23px;padding:0}
 .grid button:hover,.grid button:focus-visible {background:#3a404a}

@@ -36,3 +36,14 @@ test('animated emoji IPC enforces frame sizes, timing and server scope',()=>{
   add(event,'cat','png','home')
   assert.deepEqual(calls[1][1],{name:'cat',image:'png'})
 })
+
+test('same emoji name can target different servers for uploads and lookups',()=>{
+  const handlers={},calls=[],event={senderFrame:1}
+  setupChat({ipcMain:{handle:(k,v)=>handlers[k]=v,on(){}},wc:{on(){}},trusted:f=>f===1,token:()=>'session',request:(...args)=>calls.push(args)})
+  for(const server of ['home','s_'+'a'.repeat(22)]){
+    handlers['chat:add-emoji'](event,'cat','png',server)
+    handlers['chat:emojis'](event,server)
+    const route='/api/v1/chat/emojis?server='+server
+    assert.deepEqual(calls.splice(0).map(args=>args[0]),[route,route+'&animated=1'])
+  }
+})

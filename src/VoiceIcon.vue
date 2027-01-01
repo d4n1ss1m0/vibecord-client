@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const paths = {
+  soundpad: 'M3 10v4 M7.5 6v12 M12 3v18 M16.5 7v10 M21 10v4',
   file: 'M6 3h8l5 5v13H5V3h1 M14 3v6h5 M9 13h6 M9 17h4',
   home: 'M3 10 12 3l9 7v10H15v-7H9v7H3z',
   updates: "M20 5v6h-6 M4 19v-6h6 M20 11a8 8 0 0 0-15-3 M4 13a8 8 0 0 0 15 3",

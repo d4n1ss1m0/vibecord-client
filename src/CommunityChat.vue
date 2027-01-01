@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, toRef, watch } from 'vue'
-import { completion, mergeMessages, suggestions, type Draft, type Reaction, type Emojis, type Reply, type Channel, type Member, type Message } from './chat'
+import { type VoiceInvite, completion, mergeMessages, suggestions, type Draft, type Reaction, type Emojis, type Reply, type Channel, type Member, type Message } from './chat'
 import { useTyping } from './typing'
 import GifPicker from './GifPicker.vue'
 import {useGifs,type Gif} from './gifs'
@@ -10,10 +10,11 @@ import ChatText from './ChatText.vue'
 import { continued } from './chatFormat'
 import ChatFile from './ChatFile.vue'
 import DraftAttachment from './DraftAttachment.vue'
+import VoiceInviteCard from './VoiceInviteCard.vue'
 import VoiceIcon from './VoiceIcon.vue'
 
-const props = defineProps<{ canManage:boolean, user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,Draft> }>()
-const emit = defineEmits<{ changed:[], profile:[event:MouseEvent,id:string] }>()
+const props = defineProps<{ rooms:Channel[],activeRoom:string,busy:boolean,serverName?:string, canManage:boolean, user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,Draft> }>()
+const emit = defineEmits<{ joinVoice:[invite:VoiceInvite],changed:[], profile:[event:MouseEvent,id:string] }>()
 const memberIDs=computed(()=>new Map(props.members.map(p=>[p.username.toLowerCase(),p.id])))
 function showMention(event:MouseEvent,username:string){
   const id=memberIDs.value.get(username)
@@ -84,10 +85,12 @@ let unsubscribe: (()=>void) | undefined
 let timer: ReturnType<typeof setInterval>
 const atBottom = ref(true)
 const mentioning = computed(() => dismissed.value ? undefined : completion(draft.value, caret.value))
-const matches = computed(() => mentioning.value ? suggestions(props.channel.kind==='dm'?props.members.filter(p=>p.id===props.channel.peer_id||p.id===props.user.id):props.members,mentioning.value.query) : [])
+const matches = computed(() => mentioning.value ? suggestions(props.channel.kind==='dm'?props.members.filter(p=>p.id===props.channel.peer_id||p.id===props.user.id):props.members,mentioning.value.query,props.channel.kind==='text') : [])
 const clock = new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit'})
 const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'})
 const reply=toRef(composer,'reply')
+// DMs retain the home catalog, matching the API's DM reaction validation.
+const emojiServer=computed(()=>props.channel.server_id || 'home')
 const emojiPanel=ref<InstanceType<typeof EmojiPicker>>()
 const catalog=ref<Emojis>({standard:'😀 😂 🤣 😊 😍 😎 😭 🤔 😡 😅 😴 🤡 💀 👀 👍 👎 👏 🙏 ❤️ 🔥 🎉 🚀 💯 ✅ ❌'.split(' '),custom:{}})
 const reactions=ref<Record<string,Reaction[]>>({})
@@ -105,7 +108,7 @@ function interactionsAvailable(){
 async function syncEmoji(){
   const run=++emojiRun
   try{
-    const data=await window.mediaSpike.chat.emojis(props.channel.server_id)
+    const data=await window.mediaSpike.chat.emojis(emojiServer.value)
     if(!disposed && run===emojiRun){catalog.value=data;retryEmoji=false}
   }catch{ if(run===emojiRun)retryEmoji=true }
 }
@@ -532,7 +535,7 @@ onBeforeUnmount(() => {
         <article :data-message="m.id" :class="{ highlighted:highlight===m.id, pinged:m.mentions.includes(user.id), continued:grouped[i] }" :aria-label="authorName(m) + ', ' + clock.format(new Date(m.created_at))">
           <div v-if="!m.deleted && editing!==m.id" class="message-actions">
             <template v-if="m.author.id===user.id && props.channel.message_version!==undefined">
-              <button title="Редактировать" aria-label="Редактировать" :disabled="saving" @click="beginEdit(m)"><VoiceIcon name="edit"/></button>
+              <button v-if="!m.voice_invite" title="Редактировать" aria-label="Редактировать" :disabled="saving" @click="beginEdit(m)"><VoiceIcon name="edit"/></button>
               <button class="remove-message" title="Удалить" aria-label="Удалить" :disabled="saving" @click="askDelete(m)"><VoiceIcon name="trash"/></button>
             </template>
             <button title="Добавить реакцию" aria-label="Добавить реакцию" @click="emojiPanel?.open($event,m.id)"><VoiceIcon name="smile"/></button>
@@ -547,6 +550,7 @@ onBeforeUnmount(() => {
             <time :datetime="m.created_at">{{ clock.format(new Date(m.created_at)) }}</time>
             </template>
             <span v-if="m.deleted" class="removed-text">Сообщение удалено</span>
+            <VoiceInviteCard v-else-if="m.voice_invite && props.channel.kind==='dm'" :invite="m.voice_invite" :rooms="rooms" :active="activeRoom" :busy="busy" @join="emit('joinVoice',$event)"/>
             <form v-else-if="editing===m.id" class="message-edit" @submit.prevent="saveChange(m)">
               <textarea v-model="editText" aria-label="Изменить сообщение" rows="3" :disabled="saving"
                 @keydown.esc.prevent="editing=''" @keydown.enter.exact="if (!$event.isComposing) { $event.preventDefault(); saveChange(m) }"/>
@@ -554,7 +558,7 @@ onBeforeUnmount(() => {
               <div><button type="button" :disabled="saving" @click="editing=''">Отмена</button>
                 <button class="save-edit" :disabled="saving || (!editText.trim() && !m.file) || [...editText.trim()].length>2000">Сохранить</button></div>
             </form>
-            <ChatText v-else-if="!m.file || m.text!=='📎'" :text="m.text" :custom="catalog.custom" :member-ids="memberIDs" @profile="showMention" @resize="followImage"/>
+            <ChatText v-else-if="!m.file || m.text!=='📎'" :text="m.text" :broadcast="props.channel.kind==='text'" :custom="catalog.custom" :member-ids="memberIDs" @profile="showMention" @resize="followImage"/>
             <small v-if="m.edited_at && !m.deleted && editing!==m.id" class="edited-label" :title="new Date(m.edited_at).toLocaleString('ru-RU')">изменено</small>
             <div v-if="!m.deleted && m.file && m.extra_files?.length" class="message-album">
               <ChatFile v-for="part in [m.file,...m.extra_files]" :key="part.id" :file="part" gallery :hidden-player="!visible" @resize="followImage"/>
@@ -579,7 +583,7 @@ onBeforeUnmount(() => {
         @remove="removeAttachment(entry.key)"/>
     </div>
     <progress v-if="sending && composer.pending?.files" class="album-progress" aria-label="Загрузка вложений" :value="progress" max="100"/>
-    <EmojiPicker ref="emojiPanel" :catalog="catalog" :server="props.channel.server_id" :admin="canManage && props.channel.kind!=='dm' && props.channel.emoji_count!==undefined" @pick="pickEmoji" @added="syncEmoji(); emit('changed')"/>
+    <EmojiPicker ref="emojiPanel" :catalog="catalog" :server="emojiServer" :server-name="serverName" :admin="canManage && props.channel.kind!=='dm' && props.channel.emoji_count!==undefined" @pick="pickEmoji" @added="syncEmoji(); emit('changed')"/>
     <div v-if="interactionError" role="alert" class="chat-alert">{{interactionError}} <button @click="interactionError=''">Закрыть</button></div>
     <div v-if="reply" class="reply-bar">
       <VoiceIcon name="reply"/><b>Ответ для {{reply.author}}</b><span>{{reply.text}}</span>

@@ -11,6 +11,8 @@ import type { Member } from './chat'
 const props = defineProps<{
   anchor: HTMLElement
   person: Member & { status?:keyof typeof statusLabels, signature?:string, online:boolean, sharing:boolean, microphone_muted?:boolean, deafened?:boolean }
+  inviteRoom?: string
+  inviting:boolean
   roomName: string
   canMention: boolean
   self: boolean
@@ -20,6 +22,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   edit: []
   close: []
+  invite: []
   direct: []
   mention: []
   change: [value:{volume?:number, muted?:boolean}]
@@ -82,6 +85,7 @@ onBeforeUnmount(() => {
       <button v-if="self" class="ping" @click="emit('edit')">Редактировать профиль</button>
       <template v-else>
         <button class="ping" @click="emit('direct')">Написать сообщение</button>
+        <button v-if="inviteRoom" class="invite" :disabled="inviting" @click="emit('invite')"><VoiceIcon name="speaker"/><span>{{ inviting ? 'Отправляем…' : 'Пригласить в «'+inviteRoom+'»' }}</span></button>
         <button v-if="canMention" class="mention-action" @click="emit('mention')">@ Упомянуть в чате</button>
       </template>
     </div>
@@ -116,5 +120,8 @@ output { color:#98e6c6; font-variant-numeric:tabular-nums }
 .mute input:checked::before { transform:translateX(14px) }
 .mention-action { width:100%; padding:8px; margin-top:5px; background:transparent; color:#bfc2ce }
 .ping { width:100%; margin-top:14px; background:#93dfbf; color:#142f26; font-weight:650; padding:9px; border-radius:8px }
+.invite {display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:7px;padding:9px;border-radius:8px;color:#a6eace;background:#28423c;font-weight:600}
+.invite span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.invite:hover {background:#31534a}
 .ping:hover { background:#aff4d6 }
 </style>

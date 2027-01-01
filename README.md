@@ -1,6 +1,6 @@
 # Desktop media trial
 
-This client consumes backend contract 0.18.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After a temporary network or keyring failure, the client retries restoration while the login form is untouched. **Повторить вход без пароля** retries manually. If a password login succeeds while storage is locked, unlock GNOME Keyring or KWallet and click **Сохранить сессию** in the warning before quitting. No plaintext fallback is used. Logout or an HTTP 401 during session validation clears the local token. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
+This client consumes backend contract 1.0.0. Sign in with an invited account; the first administrator uses the one-time bootstrap invite created by infrastructure. Account sessions stay inside Electron and are encrypted with an OS credential store when available. Linux without a secure desktop keyring keeps the session only in memory. After a temporary network or keyring failure, the client retries restoration while the login form is untouched. **Повторить вход без пароля** retries manually. If a password login succeeds while storage is locked, unlock GNOME Keyring or KWallet and click **Сохранить сессию** in the warning before quitting. No plaintext fallback is used. Logout or an HTTP 401 during session validation clears the local token. After sign-in the app opens the community overview and reports online members, their voice room, sharing state, and whether their microphone or headphones are off. LiveKit is connected only after selecting a voice room. Room names and IDs come from the server. Switching obtains a new single-room LiveKit token; it does not place one participant in both rooms.
 
 On Hyprland, VibeCord selects `--password-store=gnome-libsecret` before Electron starts unless you explicitly select a password store. This requires a working Secret Service provider on the user session bus (for example, an unlocked GNOME Keyring). Check it from the same desktop session with `busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked`. Expect `b false` for an unlocked default collection. After setting up a provider, fully quit and restart VibeCord, sign in, then quit via the tray and reopen to verify persistence. Signing out explicitly clears the session.
 
@@ -146,7 +146,7 @@ Click your avatar in the bottom left, choose Мой профиль in settings o
 
 ### Emoji, reactions and replies (0.10.0)
 
-Use the smile button to insert Unicode or server emoji at the caret. Admins can add PNG, JPEG or WebP images up to 5 MiB. The client fits them into static transparent 64×64 PNGs. Type a registered name between colons (for example `:cat:`) to use it inline. Hover a message or tab to its actions to react or reply. Click a reaction to toggle it, hover to see names, or click a quote to jump to the original. Escape cancels a pending reply. Replies do not automatically ping the author.
+Use the smile button to insert Unicode or server emoji at the caret. The picker and upload form identify the text channel’s server. Each server can assign its own image to the same shortcode for messages and reactions. Direct messages keep using the home catalog. Admins can add PNG, JPEG or WebP images up to 5 MiB. The client fits them into static transparent 64×64 PNGs. Type a registered name between colons (for example `:cat:`) to use it inline. Hover a message or tab to its actions to react or reply. Click a reaction to toggle it, hover to see names, or click a quote to jump to the original. Escape cancels a pending reply. Replies do not automatically ping the author.
 
 With backend 0.17.0, server administrators can also upload a local animated GIF under **Эмодзи → + Добавить → Выбрать файл эмодзи**. The client decodes up to 16 MiB, 10 seconds, 500 frames and 100 million cumulative source pixels, then previews up to 24 frames at 64×64. A single-frame GIF becomes a static emoji. Only resized frames are uploaded. The catalog supplies animated PNGs to the picker, messages and reactions. Older clients receive still images.
 
@@ -219,3 +219,17 @@ Drag another visible participant from the voice list onto another voice channel 
 ### Voice channel duration (contract 0.18.0)
 
 The green timer beside an occupied voice channel shows M:SS or H:MM:SS. Hover for the participant count. Migration 017 shares the first heartbeat time across active sessions in that room. The timer survives the first participant leaving and resets after the last participant leaves. A lost connection can keep a session active for up to 45 seconds. Before the first presence response, or on an older backend, the client can only time the locally observed call.
+
+### Soundpad (contract 1.0.0)
+
+In a voice call, open the waveform button. Upload authorized audio up to 5 MiB and ten seconds. The client converts to mono 24 kHz PCM. Headphones preview locally. Click a tile or press 1–9 while the panel is open to play in the channel. The server allows ten quick taps and refills one per second. Reopen or refresh to see other members’ uploads.
+
+Listening defaults to 60%. Master mute, sender levels and clip levels persist locally per account. Zero silences a sender or clip independently of speech. Deafen, leaving or changing rooms stops playback. Clips load on demand and remain in memory for the call. Keep system clocks synchronized as events expire after five seconds.
+
+### Server mentions (contract 1.0.0)
+
+Type `@everyone` in a server text channel or select **Все участники сервера** from the mention menu. The tag uses normal mention alerts and unread counts. Server mute, notification preferences and Do Not Disturb still apply. DMs do not broadcast.
+
+### Voice invitations (contract 1.0.0)
+
+While in voice, open another server member’s profile and click **Пригласить в «…»**. A private message names your active room and server, even when browsing another server. The recipient clicks **Присоединиться** to enter or switch calls. The button is disabled for inaccessible rooms and the current room. Switching ends the previous call and any active screen share.
