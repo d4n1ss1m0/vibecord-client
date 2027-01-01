@@ -8,7 +8,7 @@ export function continued(previous: Message | undefined, current: Message) {
 }
 
 type Span = {
-  kind: 'emoji' | 'text' | 'mention' | 'code' | 'pre' | 'link'
+  kind: 'everyone' | 'emoji' | 'text' | 'mention' | 'code' | 'pre' | 'link'
   text: string
   href?: string
   username?: string
@@ -34,7 +34,7 @@ function trimEnd(value: string) {
 }
 
 // Emit a small set of text spans. Message content never becomes HTML or a tag name.
-export function formatChat(source: string, custom:Record<string,string> = {}, members?:ReadonlyMap<string,string>): Span[] {
+export function formatChat(source: string, custom:Record<string,string> = {}, members?:ReadonlyMap<string,string>, broadcast=false): Span[] {
   const result: Span[] = []
   function parse(text: string, style = '', depth = 0) {
     const pattern = /```(?:[\w+-]*\n)?([\s\S]*?)```|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s<>]+?)\)|(?<![\p{L}\p{N}_@])(?:https?:\/\/|www\.)[^\s<>"'`]+|(?<![\p{L}\p{N}_@])@[a-z0-9._-]{3,}(?![a-z0-9._-])|:[a-z0-9_]{2,32}:|(\*\*|~~|__|\*|_)(?=\S)([^\n]+?)(?<!\s)\5/giu
@@ -56,6 +56,11 @@ export function formatChat(source: string, custom:Record<string,string> = {}, me
         else parse(inner, (style + ' ' + name).trim(), depth + 1)
       } else if (raw.startsWith('@')) {
         const login = raw.slice(1).toLowerCase()
+        if (broadcast && /^everyone\.*$/.test(login) && !/^[\p{L}\p{N}@]/u.test(text.slice(pos))) {
+          result.push({kind:'everyone',text:raw.slice(0,9),style})
+          plain(raw.slice(9))
+          continue
+        }
         const username = members?.has(login) ? login : login.replace(/\.+$/, '')
         const length = members?.has(username) ? username.length + 1 : raw.length
         result.push({kind:'mention', text:raw.slice(0,length), style, username:members?.has(username) ? username : undefined})

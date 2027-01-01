@@ -46,6 +46,14 @@ function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
         if (generation !== run || session !== token() || wc.isDestroyed() || !trusted(wc.mainFrame)) return
         let msg
         try { msg = JSON.parse(event.data) } catch { return }
+        if (msg?.type === 'soundpad.play' && msg.version === 1) {
+          const data = msg.payload
+          if (/^[a-f0-9]{32}$/.test(msg.id) && memberID.test(data?.user_id) &&
+              /^[a-zA-Z0-9_-]{22}$/.test(data.clip_id) && typeof data.at === 'string') {
+            reset()
+            wc.send('chat:sound', {...data, id:msg.id})
+          }
+        }
         if (msg?.type === 'chat.typing' && msg.version === 1) {
           const data = msg.payload
           if (typeof data?.channel === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(data.channel) &&
@@ -70,6 +78,27 @@ function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
     if (!trusted(event.senderFrame) || !token()) throw Error('unauthorized')
     if(typeof channel!=='string'|| !/^[a-zA-Z0-9_-]{1,48}$/.test(channel)) throw Error('invalid_channel')
   }
+  ipcMain.handle('chat:pad', async (event, room, join, action, id, upload) => {
+    authorize(event, room)
+    if (!room || typeof join !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(join)) throw Error('invalid_room')
+    const base = '/api/v1/chat/soundpad'
+    const query = '?room='+room+'&join='+join
+    const session = token()
+    if (action === 'list') return request(base+query, undefined, session, 'GET')
+    if (action === 'upload') {
+      if (typeof upload?.name !== 'string' || upload.name.length > 64 || !(upload.pcm instanceof Uint8Array) ||
+          !upload.pcm.length || upload.pcm.length > 480000 || upload.pcm.length % 2) throw Error('invalid_sound')
+      return request(base+query, {name:upload.name, pcm:Buffer.from(upload.pcm).toString('base64')}, session)
+    }
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{22}$/.test(id)) throw Error('invalid_clip')
+    const path = base+'/'+id
+    if (action === 'play') return request(path+'/play'+query, undefined, session)
+    if (action === 'delete') return request(path+query, undefined, session, 'DELETE')
+    if (action !== 'get') throw Error('invalid_action')
+    const {pcm} = await request(path+query, undefined, session, 'GET')
+    if (session !== token() || typeof pcm !== 'string' || pcm.length > 640000) throw Error('invalid_sound')
+    return new Uint8Array(Buffer.from(pcm,'base64'))
+  })
   require('./chat-files.cjs').setupFiles({ipcMain,api,wc,token,trusted},authorize)
   const videoPreview = require('./video-preview.cjs').createVideoPreview()
   ipcMain.handle('chat:video-preview', (event, links) => {
@@ -125,6 +154,16 @@ function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
   ipcMain.handle('chat:channels',async event=>{
     authorize(event)
     return request(base+'?direct=1&servers=1',undefined,token(),'GET')
+  })
+  ipcMain.handle('chat:voice-invite',async (event,peer,room,join,clientID)=>{
+    authorize(event,room)
+    const uuid=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+    if(typeof peer!=='string'||!memberID.test(peer)||!room||typeof join!=='string'||!uuid.test(join)||
+       typeof clientID!=='string'||!uuid.test(clientID)) throw Error('invalid_invite')
+    const session=token()
+    const {id}=await request('/api/v1/chat/direct',{peer_id:peer},session)
+    if(session!==token()||typeof id!=='string'||!/^dm_[A-Za-z0-9_-]{22}$/.test(id))throw Error('invalid_conversation')
+    return request('/api/v1/chat/voice-invites?channel='+id,{client_id:clientID,room,join},session)
   })
   ipcMain.handle('chat:direct',async (event,peer)=>{
     authorize(event)

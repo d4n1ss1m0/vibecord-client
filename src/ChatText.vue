@@ -5,9 +5,9 @@ import ChatImage from './ChatImage.vue'
 import { computed, ref, watch, nextTick } from 'vue'
 import { formatChat, emojiOnly } from './chatFormat'
 
-const props = defineProps<{ text:string,custom:Record<string,string>,memberIds:ReadonlyMap<string,string> }>()
+const props = defineProps<{ broadcast?:boolean,text:string,custom:Record<string,string>,memberIds:ReadonlyMap<string,string> }>()
 const emit = defineEmits<{ resize:[],profile:[event:MouseEvent,username:string] }>()
-const spans = computed(() => formatChat(props.text,props.custom,props.memberIds))
+const spans = computed(() => formatChat(props.text,props.custom,props.memberIds,props.broadcast))
 const preview = computed(() => spans.value.find(part => part.preview)?.href)
 const paragraph = ref<HTMLElement>()
 type Video = Awaited<ReturnType<typeof window.mediaSpike.chat.videoPreview>>
@@ -42,6 +42,7 @@ async function open(href:string) {
 <template>
   <p ref="paragraph" class="message-text" :class="{'emoji-only':emojiOnly(spans)}"><template v-for="(part,i) in spans" :key="i">
     <template v-if="part.href"><a :href="part.href" :title="part.href" :class="part.style" @click.prevent="open(part.href)" @auxclick.prevent>{{ part.text }}</a><GifStar v-if="gifLink(part.href)" :href="part.href"/></template>
+    <span v-else-if="part.kind==='everyone'" class="mention everyone" :class="part.style" title="Все участники сервера">{{ part.text }}</span>
     <button v-else-if="part.username" type="button" class="mention" :class="part.style" aria-haspopup="dialog" :title="'Профиль '+part.text" @click="emit('profile',$event,part.username)">{{ part.text }}</button>
     <img v-else-if="part.kind==='emoji'" class="inline-emoji" :alt="part.text" :title="part.text" :src="'data:image/png;base64,'+custom[part.text.slice(1,-1)]">
     <span v-else :class="[part.kind,part.style]">{{ part.text }}</span>
@@ -76,4 +77,5 @@ async function open(href:string) {
 .video-cover svg { position:absolute; width:46px; fill:#101115cf; transition:fill .15s }
 .video-cover path { fill:white }
 .video-card:is(:hover,:focus-visible) svg { fill:#20252af5 }
+.mention.everyone {background:#574528;color:#ffdc91;font-weight:600}
 </style>
