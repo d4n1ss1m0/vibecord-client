@@ -14,7 +14,7 @@ export type VoiceInvite = {server_id:string,server_name:string,room_id:string,ro
 export function inviteDestination(invite:VoiceInvite,channels:Channel[]){
   return channels.find(c=>c.kind==='voice' && c.id===invite.room_id && (c.server_id??'home')===invite.server_id)
 }
-export type Message = {voice_invite?:VoiceInvite,edited_at?:string,deleted?:boolean,reply?:Reply,channel:string,file?:Attachment,extra_files?:Attachment[],id:string, client_id:string, author:Member, text:string, mentions:string[], created_at:string}
+export type Message = {forwarded_from?:{author:string,created_at:string},voice_invite?:VoiceInvite,edited_at?:string,deleted?:boolean,reply?:Reply,channel:string,file?:Attachment,extra_files?:Attachment[],id:string, client_id:string, author:Member, text:string, mentions:string[], created_at:string}
 
 export function completion(text:string, caret:number) {
   const match = text.slice(0,caret).match(/(?:^|[^\p{L}\p{N}_@])@([\p{L}\p{N}._-]*)$/u)

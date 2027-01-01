@@ -32,6 +32,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force electron/bin
           Copy-Item native/windows-audio/build/Release/vibecord-window-audio.exe electron/bin/
+          Copy-Item native/windows-audio/build/Release/vibecord-fullscreen.exe electron/bin/
       - run: node --test tests/*.test.cjs
       - if: github.event_name != 'pull_request'
         shell: pwsh

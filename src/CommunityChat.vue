@@ -14,7 +14,7 @@ import VoiceInviteCard from './VoiceInviteCard.vue'
 import VoiceIcon from './VoiceIcon.vue'
 
 const props = defineProps<{ rooms:Channel[],activeRoom:string,busy:boolean,serverName?:string, canManage:boolean, user:Member, members:Member[], visible:boolean, channel:Channel, drafts:Map<string,Draft> }>()
-const emit = defineEmits<{ joinVoice:[invite:VoiceInvite],changed:[], profile:[event:MouseEvent,id:string] }>()
+const emit = defineEmits<{ forward:[message:Message],joinVoice:[invite:VoiceInvite],changed:[], profile:[event:MouseEvent,id:string] }>()
 const memberIDs=computed(()=>new Map(props.members.map(p=>[p.username.toLowerCase(),p.id])))
 function showMention(event:MouseEvent,username:string){
   const id=memberIDs.value.get(username)
@@ -185,7 +185,7 @@ async function saveChange(m:Message, remove=false) {
     let changed:Message
     if (remove) {
       await window.mediaSpike.chat.remove(channel,m.id)
-      changed={...m,deleted:true,text:'Сообщение удалено',mentions:[],file:undefined,extra_files:undefined,reply:undefined,edited_at:undefined}
+      changed={...m,deleted:true,forwarded_from:undefined,voice_invite:undefined,text:'Сообщение удалено',mentions:[],file:undefined,extra_files:undefined,reply:undefined,edited_at:undefined}
       confirmDelete.value?.close()
     } else changed=await window.mediaSpike.chat.edit(channel,m.id,text)
     if (disposed) return
@@ -535,10 +535,11 @@ onBeforeUnmount(() => {
         <article :data-message="m.id" :class="{ highlighted:highlight===m.id, pinged:m.mentions.includes(user.id), continued:grouped[i] }" :aria-label="authorName(m) + ', ' + clock.format(new Date(m.created_at))">
           <div v-if="!m.deleted && editing!==m.id" class="message-actions">
             <template v-if="m.author.id===user.id && props.channel.message_version!==undefined">
-              <button v-if="!m.voice_invite" title="Редактировать" aria-label="Редактировать" :disabled="saving" @click="beginEdit(m)"><VoiceIcon name="edit"/></button>
+              <button v-if="!m.voice_invite && !m.forwarded_from" title="Редактировать" aria-label="Редактировать" :disabled="saving" @click="beginEdit(m)"><VoiceIcon name="edit"/></button>
               <button class="remove-message" title="Удалить" aria-label="Удалить" :disabled="saving" @click="askDelete(m)"><VoiceIcon name="trash"/></button>
             </template>
             <button title="Добавить реакцию" aria-label="Добавить реакцию" @click="emojiPanel?.open($event,m.id)"><VoiceIcon name="smile"/></button>
+            <button v-if="!m.voice_invite" title="Переслать" aria-label="Переслать" @click="emit('forward',m)"><VoiceIcon name="forward"/></button>
             <button title="Ответить" aria-label="Ответить" :disabled="sending" @click="answer(m)"><VoiceIcon name="reply"/></button>
           </div>
           <button v-if="m.reply" class="reply-link" title="Перейти к сообщению" @click="jump(m.reply.id)">
@@ -549,6 +550,10 @@ onBeforeUnmount(() => {
           <div><template v-if="!grouped[i]"><button class="chat-author" :title="'@'+m.author.username" @click="mention(m.author)">{{ authorName(m) }}</button>
             <time :datetime="m.created_at">{{ clock.format(new Date(m.created_at)) }}</time>
             </template>
+            <div v-if="m.forwarded_from && !m.deleted" class="forwarded-label">
+              <VoiceIcon name="forward"/><span>Переслано от <b>{{m.forwarded_from.author}}</b></span>
+              <time :datetime="m.forwarded_from.created_at">{{new Date(m.forwarded_from.created_at).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})}}</time>
+            </div>
             <span v-if="m.deleted" class="removed-text">Сообщение удалено</span>
             <VoiceInviteCard v-else-if="m.voice_invite && props.channel.kind==='dm'" :invite="m.voice_invite" :rooms="rooms" :active="activeRoom" :busy="busy" @join="emit('joinVoice',$event)"/>
             <form v-else-if="editing===m.id" class="message-edit" @submit.prevent="saveChange(m)">
@@ -608,3 +613,10 @@ onBeforeUnmount(() => {
     <small v-if="sendError || draft.length>1800" class="chat-limit">{{ sendError || [...draft.trim()].length + ' / 2000' }}</small>
   </section>
 </template>
+
+<style scoped>
+.forwarded-label {display:flex;gap:6px;align-items:center;color:#91dfc1;font-size:12px;border-left:3px solid #65b793;padding:4px 8px;margin:5px 0;background:#83deba0b;max-width:100%;width:fit-content;border-radius:0 6px 6px 0}
+.forwarded-label svg {width:15px;height:15px;flex-shrink:0}
+.forwarded-label span {overflow-wrap:anywhere}
+.forwarded-label time {white-space:nowrap}
+</style>

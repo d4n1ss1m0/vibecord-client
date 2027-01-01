@@ -7,7 +7,7 @@ const ts = require('typescript')
 const { readFileSync } = require('node:fs')
 const { runInNewContext } = require('node:vm')
 
-test('tray hides immediately without prompting, restores a hidden window and lets explicit quit finish', async()=>{
+test('only closing hides to tray, minimizing stays accessible and explicit quit finishes', async()=>{
   const app = new EventEmitter(), win = new EventEmitter()
   let tray, menu, prompts=0, hidden=0, focused=0, prevented=0, destroyed=false
   app.quit=()=>{ app.emit('before-quit'); win.emit('close',event); app.emit('will-quit') }
@@ -35,8 +35,9 @@ test('tray hides immediately without prompting, restores a hidden window and let
   let minimized=true
   win.isMinimized=()=>minimized
   win.restore=()=>{minimized=false}
-  win.emit('minimize')
-  assert.deepEqual([prompts,hidden,prevented],[0,4,3])
+  win.emit('minimize',event)
+  assert.equal(minimized,true)
+  assert.deepEqual([prompts,hidden,prevented],[0,3,3])
   menu[0].click()
   assert.equal(minimized,false)
   assert.equal(focused,3)
@@ -135,12 +136,17 @@ test('Linux tray requires a registered panel, including at automatic startup',as
     nativeImage:{createFromPath:()=>({isEmpty:()=>false})}},win,'test.png',async()=>host)
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(visible,true)
-  await win.listeners('minimize')[0]()
+  win.emit('minimize')
   assert.equal(visible,true)
   const close=()=>win.listeners('close')[0]({preventDefault(){}})
   await close()
   assert.equal(quits,1)
   host=true
+  const pendingClose=close()
+  win.emit('minimize')
+  await pendingClose
+  assert.equal(visible,true)
+  assert.equal(quits,1)
   await close()
   assert.equal(visible,false)
   app.emit('second-instance')

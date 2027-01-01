@@ -100,6 +100,22 @@ function setupChat({ ipcMain, wc, trusted, api, icon, token, request }) {
     return new Uint8Array(Buffer.from(pcm,'base64'))
   })
   require('./chat-files.cjs').setupFiles({ipcMain,api,wc,token,trusted},authorize)
+  ipcMain.handle('chat:forward',async (event,source,original,destination,id)=>{
+    authorize(event,source)
+    if(!source || typeof id!=='string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))throw Error('invalid_request')
+    const body={client_id:id,source_channel:source,source_id:messageId(original)}
+    const session=token(),peer=destination?.peer
+    let channel=destination?.channel
+    if(peer!==undefined){
+      if(channel!==undefined || typeof peer!=='string'||!memberID.test(peer))throw Error('invalid_peer')
+      const dm=await request('/api/v1/chat/direct',{peer_id:peer},session)
+      if(typeof dm.id!=='string'||!/^dm_[A-Za-z0-9_-]{22}$/.test(dm.id))throw Error('invalid_conversation')
+      channel=dm.id
+    }
+    if(!channel || session!==token())throw Error('invalid_channel')
+    authorize(event,channel)
+    return request('/api/v1/chat/forward?channel='+channel,body,session)
+  })
   const videoPreview = require('./video-preview.cjs').createVideoPreview()
   ipcMain.handle('chat:video-preview', (event, links) => {
     authorize(event)

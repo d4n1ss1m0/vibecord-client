@@ -49,16 +49,16 @@ function setupTray({app, Tray, Menu, nativeImage}, win, icon, checkHost) {
   }
   async function hideInTray(event) {
     if (!usable()) return
-    event?.preventDefault()
+    event.preventDefault()
     const current = ++revision
     const available = !checkHost || await checkHost()
     if (current !== revision || !usable()) return
     if (available) win.hide()
-    else if (event) app.quit()
-    // A regular minimize remains accessible from the taskbar without a host.
+    else app.quit()
   }
   win.on('close', hideInTray)
-  win.on('minimize', () => hideInTray())
+  // Keep native minimize behavior and cancel any pending Linux close-to-tray check.
+  win.on('minimize', () => { revision++ })
   win.on('restore', () => { revision++ })
   if (checkHost && !win.isVisible()) {
     const current = revision

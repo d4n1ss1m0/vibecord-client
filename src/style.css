@@ -408,7 +408,7 @@ button.member-live { cursor:pointer }
 .preferences { padding:0; width:min(820px,94vw); max-width:none; max-height:none; background:#1b1c21; color:#f0f1f5; border:1px solid #393b42; border-radius:18px; box-shadow:0 24px 90px #0009; font:500 14px system-ui }
 .preferences::backdrop { background:#06070aba; backdrop-filter:blur(6px) }
 .preferences-body { display:grid; grid-template-columns:212px minmax(0,1fr); height:min(552px,91vh); position:relative }
-.preferences nav { padding:27px 12px; background:#141519; border-right:1px solid #2b2c33 }
+.preferences nav { overflow-y:auto; padding:27px 12px; background:#141519; border-right:1px solid #2b2c33 }
 .preferences h2 { font:700 21px system-ui; margin:0 36px 24px 0; letter-spacing:-.4px }
 .preferences nav h2 { font-size:16px; margin:0 10px 24px }
 .preferences nav button,.prefs-test,.binding span,.device-field span { display:flex; gap:10px; align-items:center }
