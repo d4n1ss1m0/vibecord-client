@@ -10,6 +10,11 @@ interface Window {
       command(action:'status'|'check'|'install'):Promise<UpdateState>
       onState(callback:(state:UpdateState)=>void):()=>void
     }
+    overlay:{
+      kind():Promise<'manual'|'windows'|'x11'|'hyprland'>
+      update(state:null|{mode:'preview'|'always'|'auto'|'games',games?:string[],corner:string,room:string,mic:boolean,deaf:boolean,names:string[]}):void
+      onError(cb:(failed:boolean)=>void):()=>void
+    }
     autostart(enabled?:boolean):Promise<boolean>
     pipFullscreen(action:'toggle'|'escape'):Promise<boolean>
     bindVoiceShortcut(key: string, action: 'mic'|'headphones'): Promise<boolean>
@@ -49,6 +54,7 @@ interface Window {
       favorites(owner:string,action:'remove',id:string):Promise<void>
       favorites(owner:string,action:'link'|'source'|'upload',value:string,bytes?:Uint8Array):Promise<import('./gifs').SavedGif>
       reuseGif(channel:string,id:string,source:string,reply?:string):Promise<import('./chat').Message>
+      forward(source:string,original:string,destination:{peer:string}|{channel:string},id:string):Promise<import('./chat').Message>
       upload(channel:string,id:string,text:string,files:{name:string,bytes:Uint8Array}[],reply?:string):Promise<import('./chat').Message>
       edit(channel:string,id:string,text:string): Promise<import('./chat').Message>
       remove(channel:string,id:string): Promise<void>

@@ -20,7 +20,7 @@ async function loadWindow(overrides = {}) {
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     app: { getVersion:()=>require('../package.json').version, requestSingleInstanceLock:()=>true, getAppPath:()=>dir, whenReady: () => Promise.resolve(), getPath: () => '/tmp/vibecord-test', on() {}, quit() {} },
     ipcMain: { handle() {}, on() {} }, session: { defaultSession: session },
-    BrowserWindow: class { webContents = contents; isDestroyed() { return false } loadFile() {} },
+    BrowserWindow: class { webContents = contents; on() {} isDestroyed() { return false } loadFile() {} },
     dialog: { showErrorBox() {}, showMessageBox: async () => ({ response: 0 }) },
   }
   runInNewContext(readFileSync(path.join(dir, 'main.cjs'), 'utf8'), {

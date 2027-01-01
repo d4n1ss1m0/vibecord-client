@@ -32,6 +32,7 @@ else app.whenReady().then(async () => {
   let presenceInFlight
   const sessionStore = require('./session-store.cjs').createSessionStore(sessionFile, safeStorage)
   const clearSession = async () => {
+    stopOverlay()
     stopPlayer()
     stopChat()
     if (!wc.isDestroyed()) wc.setBackgroundThrottling(true)
@@ -115,6 +116,7 @@ else app.whenReady().then(async () => {
   setupAutostart({ipcMain,trusted,app,shell,origin:api.origin})
   require('./developer.cjs').setupDeveloper({ipcMain,trusted,token:()=>sessionToken,request})
   const stopPlayer = attachmentPlayer.setupPlayer({protocol,ipcMain,wc,trusted,api,token:()=>sessionToken})
+  const stopOverlay = require('./overlay.cjs').setupOverlay(require('electron'),win,trusted,()=>!!sessionToken)
   const stopChat = setupChat({ ipcMain, wc, trusted, api, icon, token: () => sessionToken, request })
   const shortcut = () => micShortcut(globalShortcut, key => {
     if (!wc.isDestroyed() && trusted(wc.mainFrame)) wc.send('voice:toggle', key)

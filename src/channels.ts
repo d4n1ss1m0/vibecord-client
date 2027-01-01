@@ -38,6 +38,7 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
     .filter(c=>c.kind===kind && serverOf(c)===serverID.value)
     .sort((a,b)=>(a.category??'').localeCompare(b.category??'','ru')))
   const textChannels=categorized('text')
+  const allText=computed(()=>channels.value.filter(c=>c.kind==='text'))
   const allVoice=computed(()=>channels.value.filter(c=>c.kind==='voice'))
   const unreadServers=computed(()=>{
     const counts=new Map<string,number>()
@@ -221,6 +222,6 @@ export function useChannels(user:Ref<Member|null>, open:Ref<boolean>, alert:()=>
       createError.value=String(e).includes('409')?'Имя занято или достигнут лимит каналов.':'Не удалось создать канал. Проверьте права и подключение.'
     }finally{creating.value=false}
   }
-  return {mainMenu,showMainMenu,announcement,servers,serverID,serverChanged,currentServer,canManage,allVoice,category,selectServer,muteServer,mutedServers,unreadServers,directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,notificationPreview,channelError,drafts,
+  return {mainMenu,showMainMenu,announcement,servers,serverID,serverChanged,currentServer,canManage,allText,allVoice,category,selectServer,muteServer,mutedServers,unreadServers,directChannels,openDirect,directError,textChannels,availableScreens,activeChat,openChannel,notifications,notificationPreview,channelError,drafts,
     createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels:()=>refresh()}
 }

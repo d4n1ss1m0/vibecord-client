@@ -6,6 +6,7 @@ import { captureApplicationAudio } from './application-audio'
 import { captureWindowsAudio } from './windows-audio'
 import { modes,statusLabels,statusOf,type Mode } from './status'
 import ClientUpdates from './ClientUpdates.vue'
+import OverlaySettings from './OverlaySettings.vue'
 import StartupSettings from './StartupSettings.vue'
 import DeveloperPanel from './DeveloperPanel.vue'
 import { provideGifs } from './gifs'
@@ -20,7 +21,8 @@ import { callStarts } from './call-duration'
 import { moveDestination } from './voice-move'
 import ProfileEditor from './ProfileEditor.vue'
 import { useProfiles, type Presence } from './profiles'
-import {inviteDestination,type VoiceInvite} from './chat'
+import ForwardDialog from './ForwardDialog.vue'
+import {inviteDestination,type Message,type VoiceInvite} from './chat'
 import MemberCard from './MemberCard.vue'
 import CommunityChat from './CommunityChat.vue'
 import Playback from './Playback.vue'
@@ -132,6 +134,8 @@ const roomUsers = (roomId: string) => onlineUsers.value.filter(person => person.
 const inviteOpen = ref(false)
 
 const chatOpen = ref(false)
+const forwarding=ref<Message>()
+watch(authUser,()=>{forwarding.value=undefined})
 const chatPanel = ref<InstanceType<typeof CommunityChat>>()
 async function jumpToResult(channel:string,id:string){
   openChannel(channel)
@@ -140,7 +144,7 @@ async function jumpToResult(channel:string,id:string){
 }
 const serverRail=ref<InstanceType<typeof ServerRail>>()
 const hiddenNotice=ref(-1)
-const { mainMenu,showMainMenu,announcement,servers,currentServer,serverChanged,selectServer,canManage,allVoice,category,mutedServers,muteServer,unreadServers,directChannels,directError,openDirect,textChannels,availableScreens,activeChat,openChannel,notifications,notificationPreview,channelError,drafts,
+const { mainMenu,showMainMenu,announcement,servers,currentServer,serverChanged,selectServer,canManage,allText,allVoice,category,mutedServers,muteServer,unreadServers,directChannels,directError,openDirect,textChannels,availableScreens,activeChat,openChannel,notifications,notificationPreview,channelError,drafts,
   createDialog,channelName,kind,newChannel,createChannel,creating,createError,refreshChannels } =
   useChannels(authUser,chatOpen,()=>{if(!deaf.value)cue('message_notification')},()=>myPresence.value?.mode==='dnd')
 const canMoveVoice = computed(() => canManage.value || authUser.value?.role === 'admin')
@@ -228,7 +232,7 @@ const rosterOnline=computed(()=>onlineUsers.value.filter(visibleMember))
 const rosterOffline=computed(()=>offlineUsers.value.filter(visibleMember))
 const chatMembers=computed(()=>activeChat.value.kind==='dm'?presenceUsers.value.filter(p=>p.id===activeChat.value.peer_id||p.id===authUser.value?.id):serverMembers.value)
 const settingsDialog = ref<HTMLDialogElement>()
-const settingsPage = ref<'profile' | 'audio' | 'shortcuts' | 'sounds' | 'developer' | 'startup' | 'updates'>('audio')
+const settingsPage = ref<'profile' | 'audio' | 'shortcuts' | 'sounds' | 'developer' | 'startup' | 'overlay' | 'updates'>('audio')
 const { bindings, keydown: pipKeydown, cancel: cancelRecording } = useVoiceShortcuts(joined, () => {
   if (!deaf.value && !busy.value) void run(toggleMicrophone)
 }, () => {
@@ -375,14 +379,14 @@ const inviteRoom=computed(()=>{
       peer.room===activeRoom.value || people.value.some(p=>p.id===peer.id))return
   return allVoice.value.find(c=>c.id===activeRoom.value)
 })
-const inviteNotice=ref('')
-let inviteTimer:ReturnType<typeof setTimeout>
-function reportInvite(text:string){
-  clearTimeout(inviteTimer)
-  inviteNotice.value=text
-  inviteTimer=setTimeout(()=>inviteNotice.value='',4000)
+const actionNotice=ref('')
+let actionTimer:ReturnType<typeof setTimeout>
+function reportNotice(text:string){
+  clearTimeout(actionTimer)
+  actionNotice.value=text
+  actionTimer=setTimeout(()=>actionNotice.value='',4000)
 }
-onBeforeUnmount(()=>clearTimeout(inviteTimer))
+onBeforeUnmount(()=>clearTimeout(actionTimer))
 async function inviteProfile(){
   const target=inviteRoom.value, peer=profileMember.value, account=authUser.value
   if(!target||!peer||!account||inviting.value)return
@@ -392,14 +396,14 @@ async function inviteProfile(){
     await window.mediaSpike.chat.inviteVoice(peer.id,target.id,voiceJoin,crypto.randomUUID())
     if(authUser.value?.id!==account.id)return
     refreshChannels()
-    reportInvite('Приглашение в «'+target.name+'» отправлено в ЛС · '+peer.nickname)
+    reportNotice('Приглашение в «'+target.name+'» отправлено в ЛС · '+peer.nickname)
   }catch(e){
-    if(authUser.value?.id===account.id)reportInvite(String(e).includes('429')?'Слишком много сообщений. Попробуйте чуть позже.':'Не удалось отправить приглашение. Проверьте подключение и доступ к серверу.')
+    if(authUser.value?.id===account.id)reportNotice(String(e).includes('429')?'Слишком много сообщений. Попробуйте чуть позже.':'Не удалось отправить приглашение. Проверьте подключение и доступ к серверу.')
   }finally{inviting.value=false}
 }
 function acceptVoiceInvite(invite:VoiceInvite){
   const destination=inviteDestination(invite,allVoice.value)
-  if(!destination){reportInvite('Канал недоступен.');return}
+  if(!destination){reportNotice('Канал недоступен.');return}
   void run(async()=>{
     try{
       if(room)await switchRoom(destination.id)
@@ -410,7 +414,7 @@ function acceptVoiceInvite(invite:VoiceInvite){
       }
     }catch{
       refreshChannels()
-      reportInvite('Не удалось подключиться к каналу. Проверьте соединение и доступ к серверу.')
+      reportNotice('Не удалось подключиться к каналу. Проверьте соединение и доступ к серверу.')
     }
   })
 }
@@ -473,6 +477,10 @@ function startSpeakers(r: Room) {
 const speakers = shallowRef(new Set<string>())
 const speakingSelf = computed(() => joined.value && mic.value && !deaf.value &&
   !!room && speakers.value.has(room.localParticipant.identity))
+const overlayNames=computed(()=>[
+  ...(speakingSelf.value?['Вы']:[]),
+  ...people.value.filter(p=>speakers.value.has(p.id)).map(p=>profiles.get(p.id)?.nickname || p.name)
+].slice(0,6))
 function memberSpeaking(person: {id:string, username:string, room:string}) {
   if (!joined.value || person.room !== activeRoom.value) return false
   if (person.id === authUser.value?.id || person.username === authUser.value?.username) return speakingSelf.value
@@ -1147,7 +1155,8 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <Playback v-for="track in person.tracks.filter(t => t.source === Track.Source.Microphone)" :key="track.sid" :track="track" :deaf="deaf"/>
     </template>
     <div v-if="chatOpen && error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
-    <CommunityChat ref="chatPanel" :rooms="allVoice" :active-room="activeRoom" :busy="busy" @join-voice="acceptVoiceInvite" :key="authUser.id+activeChat.id+(activeChat.server_id || 'home')" :server-name="emojiCommunity?.name" :channel="activeChat" :drafts="drafts" :user="authUser" :members="chatMembers" :can-manage="canManage" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
+    <ForwardDialog v-if="forwarding" :message="forwarding" :channels="allText" :members="presenceUsers" :servers="servers" :self="authUser.id" @close="forwarding=undefined" @sent="refreshChannels();reportNotice('Сообщение переслано')"/>
+    <CommunityChat @forward="forwarding=$event" ref="chatPanel" :rooms="allVoice" :active-room="activeRoom" :busy="busy" @join-voice="acceptVoiceInvite" :key="authUser.id+activeChat.id+(activeChat.server_id || 'home')" :server-name="emojiCommunity?.name" :channel="activeChat" :drafts="drafts" :user="authUser" :members="chatMembers" :can-manage="canManage" :visible="chatOpen" @changed="refreshChannels" @profile="openProfile"/>
     <div v-show="!chatOpen" class="stage-content" :class="{ calling: joined }">
       <Teleport :to="fullscreenStream ?? 'body'" :disabled="!fullscreenStream">
       <div v-if="error" class="toast-error" role="alert">{{ error }}<button @click="error = ''">×</button></div>
@@ -1218,7 +1227,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
       <footer><button type="button" :disabled="creating" @click="createDialog?.close()">Отмена</button><button class="primary-button" :disabled="creating||!channelName.trim()">Создать</button></footer>
     </form>
   </dialog>
-  <div v-if="inviteNotice" class="voice-move-notice" role="status">{{ inviteNotice }}</div>
+  <div v-if="actionNotice" class="voice-move-notice" role="status">{{ actionNotice }}</div>
   <div v-else-if="moveNotice" class="voice-move-notice" role="status">{{ moveNotice }}</div>
   <div v-if="inviteOpen" class="modal-backdrop" @click.self="inviteOpen = false"><div class="invite-modal"><button class="modal-close" @click="inviteOpen = false">×</button><div class="brand-mark">V</div><h2>Приглашение</h2><p>Передай этот одноразовый код одному другу. Он понадобится только при создании аккаунта.</p><textarea class="text-input invite-code" readonly :value="inviteCode"></textarea><button class="primary-button" @click="inviteOpen = false">Готово</button></div></div>
   <dialog ref="settingsDialog" class="preferences" aria-label="Настройки" @cancel.prevent="closeSettings" closedby="any">
@@ -1229,11 +1238,13 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
         <button :aria-current="settingsPage === 'audio'"  @click="changePage('audio')"><VoiceIcon name="mic"/>Голос и звук</button>
         <button :aria-current="settingsPage === 'shortcuts'" @click="changePage('shortcuts')"><VoiceIcon name="keyboard"/>Горячие клавиши</button>
         <button :aria-current="settingsPage === 'sounds'" @click="changePage('sounds')"><VoiceIcon name="speaker"/>Уведомления</button>
+        <button :aria-current="settingsPage==='overlay'" @click="changePage('overlay')"><VoiceIcon name="pip"/>Оверлей</button>
         <button :aria-current="settingsPage==='startup'" @click="changePage('startup')"><VoiceIcon name="startup"/>Автозапуск</button>
         <button :aria-current="settingsPage==='updates'" @click="changePage('updates')"><VoiceIcon name="updates"/>Обновления</button>
         <button v-if="authUser.role==='admin'" :aria-current="settingsPage==='developer'" @click="changePage('developer')"><VoiceIcon name="developer"/>Developer</button>
       </nav>
       <button class="prefs-close" aria-label="Закрыть настройки" title="Закрыть (Esc)" @click="closeSettings">×</button>
+      <OverlaySettings v-show="settingsPage==='overlay'" :key="authUser.id" :user="authUser.id" :visible="settingsOpen && settingsPage==='overlay'" :joined="joined" :room="allVoice.find(c=>c.id===activeRoom)?.name || activeRoom" :mic="mic" :deaf="deaf" :names="overlayNames"/>
       <StartupSettings v-if="settingsPage==='startup'"/>
       <ClientUpdates v-else-if="settingsPage==='updates'" :joined="joined" :busy="busy"/>
       <DeveloperPanel v-else-if="settingsPage==='developer' && authUser.role==='admin'" :me="authUser.id" @changed="refreshChannels"/>
@@ -1295,7 +1306,7 @@ onBeforeUnmount(() => { stopPresence(); if (room) { const r = room; reset(r); vo
           <p v-if="!item.hint" role="status">{{ !item.key ? 'Клавиша не назначена.' : !item.background ? 'Работает в окне VibeCord во время звонка.' : !joined ? 'Проверим сочетание при входе в комнату.' : item.recording ? 'На время записи переключение отключено.' : item.paused ? 'На время ввода текста клавиша приостановлена.' : item.registered ? 'Сочетание зарегистрировано в системе.' : 'Сочетание занято или недоступно. Оно работает только в окне VibeCord.' }}</p>
         </div>
       </section>
-      <section v-else>
+      <section v-else-if="settingsPage==='sounds'">
         <h2>Уведомления</h2>
         <h3>Звуки интерфейса</h3>
         <label class="prefs-toggle"><span>Сообщения<small>Звук в других каналах и системные уведомления в фоне</small></span><input v-model="notifications" type="checkbox" role="switch"></label>

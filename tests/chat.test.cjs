@@ -386,3 +386,23 @@ test('everyone is a server-only completion and never opens a profile',()=>{
   assert.ok(tags.every(s=>!s.username))
   assert.equal(api.formatChat('@everyone',{},new Map(),false).some(s=>s.kind==='everyone'),false)
 })
+
+test('forward sends only references and rechecks the session after opening a DM',async()=>{
+  const handlers={},calls=[],event={senderFrame:1}
+  const id='c5cd40ea-4697-4019-a1bf-da81aa09aba3', peer='4504b3ad-ab30-49ae-95ff-b21bb4944e00'
+  let session='original',switchUser=false
+  const dm='dm_'+'x'.repeat(22)
+  setupChat({ipcMain:{handle:(k,v)=>handlers[k]=v,on(){}},wc:{on(){}},trusted:f=>f===1,token:()=>session,
+    request:async(...args)=>{calls.push(args);if(switchUser)session='new';return {id:dm}}})
+  const forward=handlers['chat:forward']
+  await assert.rejects(forward({},'general','99',{peer},id),/unauthorized/)
+  await assert.rejects(forward(event,'general','99',{channel:'x&y'},id),/invalid_channel/)
+  await forward(event,'general','99',{peer,text:'forged'},id)
+  assert.deepEqual(calls,[
+    ['/api/v1/chat/direct',{peer_id:peer},'original'],
+    ['/api/v1/chat/forward?channel='+dm,{source_id:'99',source_channel:'general',client_id:id},'original']
+  ])
+  switchUser=true
+  await assert.rejects(forward(event,'general','99',{peer},id),/invalid_channel/)
+  assert.equal(calls.length,3)
+})
